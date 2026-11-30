@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
 import { isExtensionToWebviewMessage, isWebviewToExtensionMessage } from '../src/types/messages';
 import { buildContentSecurityPolicy, escapeHtml, getNonce } from '../src/webview/security';
 
 describe('message type guards', () => {
+  it('offers line history from the editor context menu without requiring a selection', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as {
+      contributes: { menus: Record<string, Array<{ command: string; when?: string }>> };
+    };
+    const menu = manifest.contributes.menus['editor/context']?.find(
+      (item) => item.command === 'gitRepoAndBranchExplorer.viewLineHistory',
+    );
+    expect(menu?.when).toBe('resourceScheme == file');
+  });
+
   it('accepts every known webview -> extension message', () => {
     for (const type of ['webviewReady', 'openRepositoryPanel', 'requestRefresh']) {
       expect(isWebviewToExtensionMessage({ type })).toBe(true);

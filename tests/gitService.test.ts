@@ -805,6 +805,7 @@ describe('validateRevSpec', () => {
 
   it('lowercases the hash part only', () => {
     expect(validateRevSpec(`${'AB'.repeat(32)}^:Docs/README.md`)).toBe(`${'ab'.repeat(32)}^:Docs/README.md`);
+    expect(validateRevSpec(`${'AB'.repeat(32)}^3:untracked.txt`)).toBe(`${'ab'.repeat(32)}^3:untracked.txt`);
   });
 
   it.each([
@@ -985,6 +986,67 @@ describe('file and line history', () => {
       const linePage = await service.getLineHistory(repo, 'renamed.ts', 4, 5, 20);
       expect(linePage.commits.length).toBeGreaterThan(0);
       expect(linePage.commits.every((commit) => commit.filePathAtCommit === 'renamed.ts')).toBe(true);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('stash inspection with real repositories', () => {
+  it('loads untracked-only, mixed, and two-parent stashes', async () => {
+    const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'grbe-stash-inspection-')));
+    try {
+      execFileSync('git', ['init', '--quiet', repo], { windowsHide: true });
+      const git = (...args: string[]): string => execFileSync(
+        'git',
+        ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args],
+        { encoding: 'utf8', windowsHide: true },
+      ).trim();
+      fs.writeFileSync(path.join(repo, 'tracked.txt'), 'base\n');
+      git('add', 'tracked.txt');
+      git('commit', '-m', 'base');
+
+      const service = new GitService();
+      fs.writeFileSync(path.join(repo, 'untracked-only.txt'), 'only one\n');
+      git('stash', 'push', '-u', '-m', 'untracked only');
+      const untrackedHash = git('rev-parse', 'stash@{0}');
+      const untrackedOnly = await service.getCommitDetails(repo, untrackedHash, 'stash@{0}');
+      expect(untrackedOnly.files).toEqual([
+        {
+          status: 'A',
+          path: 'untracked-only.txt',
+          additions: 1,
+          deletions: 0,
+          stashUntracked: true,
+        },
+      ]);
+      git('stash', 'drop');
+
+      fs.appendFileSync(path.join(repo, 'tracked.txt'), 'tracked\n');
+      git('stash', 'push', '-m', 'tracked only');
+      const trackedHash = git('rev-parse', 'stash@{0}');
+      const trackedOnly = await service.getCommitDetails(repo, trackedHash, 'stash@{0}');
+      expect(trackedOnly.files).toEqual([
+        { status: 'M', path: 'tracked.txt', additions: 1, deletions: 0 },
+      ]);
+      git('stash', 'drop');
+
+      fs.appendFileSync(path.join(repo, 'tracked.txt'), 'mixed tracked\n');
+      fs.writeFileSync(path.join(repo, 'mixed-untracked.txt'), 'mixed\n');
+      git('stash', 'push', '-u', '-m', 'mixed');
+      const mixedHash = git('rev-parse', 'stash@{0}');
+      const mixed = await service.getCommitDetails(repo, mixedHash, 'stash@{0}');
+      expect(mixed.files).toEqual(expect.arrayContaining([
+        { status: 'M', path: 'tracked.txt', additions: 1, deletions: 0 },
+        {
+          status: 'A',
+          path: 'mixed-untracked.txt',
+          additions: 1,
+          deletions: 0,
+          stashUntracked: true,
+        },
+      ]));
+      expect(mixed.files).toHaveLength(2);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
@@ -1555,6 +1617,94 @@ describe('GitService operations (fake runner)', () => {
       ['diff-tree', '--no-commit-id', '--name-status', '-r', '--root', '-M', '--diff-merges=first-parent', '-z', HASH],
       ['diff-tree', '--no-commit-id', '--numstat', '-r', '--root', '-M', '--diff-merges=first-parent', '-z', HASH],
     ]);
+  });
+
+  it('adds untracked-only stash files from the third parent with normalized paths and stats', async () => {
+    const { service } = recorder((args) => {
+      if (args[args.length - 1] === 'stash@{2}^3') {
+        return '7\t0\tdir\\new file.txt\0-\t-\tassets\\image.bin\0';
+      }
+      return '';
+    });
+
+    await expect(service.getCommitDetails(ROOT, HASH, 'stash@{2}')).resolves.toMatchObject({
+      files: [
+        {
+          status: 'A',
+          path: 'dir/new file.txt',
+          additions: 7,
+          deletions: 0,
+          stashUntracked: true,
+        },
+        {
+          status: 'A',
+          path: 'assets/image.bin',
+          deletions: 0,
+          isBinary: true,
+          stashUntracked: true,
+        },
+      ],
+    });
+  });
+
+  it('merges tracked and third-parent stash files without duplicates', async () => {
+    const { service } = recorder((args) => {
+      if (args[args.length - 1] === 'stash@{0}^3') {
+        return '4\t0\tuntracked.txt\x009\t0\ttracked.txt\x00';
+      }
+      if (args.includes('--name-status')) {
+        return 'M\0tracked.txt\0';
+      }
+      if (args.includes('--numstat')) {
+        return '2\t1\ttracked.txt\0';
+      }
+      return 'stash body';
+    });
+
+    await expect(service.getCommitDetails(ROOT, HASH, 'stash@{0}')).resolves.toMatchObject({
+      files: [
+        { status: 'M', path: 'tracked.txt', additions: 2, deletions: 1 },
+        {
+          status: 'A',
+          path: 'untracked.txt',
+          additions: 4,
+          deletions: 0,
+          stashUntracked: true,
+        },
+      ],
+    });
+  });
+
+  it('silently tolerates a two-parent stash with no third parent', async () => {
+    const missingThirdParent = new GitExecutionError(
+      'fatal',
+      'COMMAND_FAILED',
+      128,
+      "fatal: ambiguous argument 'stash@{0}^3'",
+    );
+    const { calls, service } = recorder((args) => {
+      if (args[args.length - 1] === 'stash@{0}^3') {
+        return missingThirdParent;
+      }
+      if (args.includes('--name-status')) {
+        return 'M\0tracked.txt\0';
+      }
+      if (args.includes('--numstat')) {
+        return '1\t0\ttracked.txt\0';
+      }
+      return '';
+    });
+
+    await expect(service.getCommitDetails(ROOT, HASH, 'stash@{0}')).resolves.toMatchObject({
+      files: [{ status: 'M', path: 'tracked.txt', additions: 1, deletions: 0 }],
+    });
+    expect(calls.some((call) => call.args[call.args.length - 1] === 'stash@{0}^3')).toBe(true);
+  });
+
+  it('rejects unsafe stash refs before running any Git command', async () => {
+    const { calls, service } = recorder();
+    await expect(service.getCommitDetails(ROOT, HASH, '--upload-pack=evil')).rejects.toThrow(/stash reference/i);
+    expect(calls).toEqual([]);
   });
 
   it('returns "" when the file or parent revision does not exist, but rethrows other failures', async () => {

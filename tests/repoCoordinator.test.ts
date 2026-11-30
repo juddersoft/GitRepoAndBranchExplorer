@@ -133,6 +133,7 @@ const mocks = vi.hoisted(() => ({
     | {
         document: { uri: { scheme: string; fsPath: string } };
         selection: {
+          active: { line: number; character: number };
           start: { line: number; character: number };
           end: { line: number; character: number };
           isEmpty: boolean;
@@ -2421,6 +2422,52 @@ describe('RepoCoordinator', () => {
     );
   });
 
+  it('opens untracked stash files directly from the third parent', async () => {
+    await openBoth();
+    mocks.stat.mockClear();
+
+    coordinator.handleMessage('editor', {
+      type: 'openFile',
+      payload: {
+        hash: sha('a'),
+        filePath: 'untracked.txt',
+        status: 'A',
+        stashUntracked: true,
+      },
+    });
+
+    await vi.waitFor(() => expect(mocks.showTextDocument).toHaveBeenCalledTimes(1));
+    expect(mocks.stat).not.toHaveBeenCalled();
+    expect(mocks.buildShowUri).toHaveBeenCalledWith(
+      '/repo',
+      `${sha('a')}^3:untracked.txt`,
+      'untracked.txt',
+    );
+  });
+
+  it('passes the untracked stash marker through row-click diff requests', async () => {
+    await openBoth();
+
+    coordinator.handleMessage('editor', {
+      type: 'openFileDiff',
+      payload: {
+        hash: sha('a'),
+        filePath: 'untracked.txt',
+        status: 'A',
+        stashUntracked: true,
+      },
+    });
+
+    await vi.waitFor(() => expect(mocks.openCommitFileDiff).toHaveBeenCalledWith(
+      '/repo',
+      sha('a'),
+      'untracked.txt',
+      'A',
+      undefined,
+      true,
+    ));
+  });
+
   it('forgets the repository once every view is gone and reloads for the next one', async () => {
     await openBoth();
     coordinator.handleMessage('sidebar', { type: 'syncState', payload: selection('refs/heads/feature', 'feature') });
@@ -3259,7 +3306,7 @@ describe('RepoCoordinator', () => {
     coordinator.handleMessage('sidebar', { type: 'inspectStash', ref: 'stash@{0}', hash: sha('d') });
     expect(mocks.getCommitDetails).not.toHaveBeenCalled();
     coordinator.handleMessage('sidebar', { type: 'inspectStash', ref: 'stash@{0}', hash });
-    await vi.waitFor(() => expect(mocks.getCommitDetails).toHaveBeenCalledWith('/repo', hash));
+    await vi.waitFor(() => expect(mocks.getCommitDetails).toHaveBeenCalledWith('/repo', hash, 'stash@{0}'));
     await vi.waitFor(() => expect(editor.ofType('revealCommit')).toContainEqual({
       type: 'revealCommit',
       payload: { hash, outsideGraph: true },
@@ -4103,12 +4150,34 @@ describe('RepoCoordinator', () => {
       mocks.activeTextEditor = {
         document: { uri: { scheme: 'file', fsPath: '/repo/src/file.ts' } },
         selection: {
+          active: { line: 5, character: 8 },
           start: { line: 2, character: 4 },
           end: { line: 5, character: 0 },
+          isEmpty: false,
         },
       } as never;
       await coordinator.viewLineHistoryForActiveEditor();
       expect(mocks.getLineHistory).toHaveBeenCalledWith('/repo', 'src/file.ts', 3, 5);
+    });
+
+    it('uses the active cursor line for an empty selection', async () => {
+      await openBoth();
+      mocks.activeTextEditor = {
+        document: { uri: { scheme: 'file', fsPath: '/repo/src/file.ts' } },
+        selection: {
+          active: { line: 21, character: 9 },
+          start: { line: 21, character: 9 },
+          end: { line: 21, character: 9 },
+          isEmpty: true,
+        },
+      } as never;
+
+      await coordinator.viewLineHistoryForActiveEditor();
+
+      expect(mocks.getLineHistory).toHaveBeenCalledWith('/repo', 'src/file.ts', 22, 22);
+      expect(editor.ofType('fileHistoryLoaded')[0]).toMatchObject({
+        payload: { kind: 'line', startLine: 22, endLine: 22 },
+      });
     });
 
     it('compares the latest commit with working tree or two revisions, and reports none', async () => {

@@ -207,7 +207,7 @@ function assertCommitHash(hash: string): string {
 }
 
 /**
- * Validates a `<hash>[^]:<relativePath>` revision spec for `git show`, rejecting option injection,
+ * Validates a `<hash>[^N]:<relativePath>` revision spec for `git show`, rejecting option injection,
  * absolute paths and `..` traversal. Returns the spec with its hash lowercased when valid.
  */
 export function validateRevSpec(revSpec: string): string {
@@ -220,15 +220,16 @@ export function validateRevSpec(revSpec: string): string {
   }
   const rev = revSpec.slice(0, colon);
   const filePath = revSpec.slice(colon + 1);
-  const isParent = rev.endsWith('^');
-  const hash = isParent ? rev.slice(0, -1) : rev;
+  const parentMatch = /\^([1-9][0-9]*)?$/.exec(rev);
+  const parentSuffix = parentMatch?.[0] ?? '';
+  const hash = parentSuffix.length > 0 ? rev.slice(0, -parentSuffix.length) : rev;
   if (!isValidCommitHash(hash)) {
     throw new Error('Revision spec must start with a full 40- or 64-character commit hash.');
   }
   if (!isSafeRepoRelativePath(filePath)) {
     throw new Error('Revision spec path must be a safe repository-relative path.');
   }
-  return `${hash.toLowerCase()}${isParent ? '^' : ''}:${filePath}`;
+  return `${hash.toLowerCase()}${parentSuffix}:${filePath}`;
 }
 
 /**
@@ -908,20 +909,55 @@ export class GitService {
     return this.readLog(repoRoot, limit, skip, buildRefMap(refs, head.hash));
   }
 
-  public async getCommitDetails(repoRoot: string, commitHash: string): Promise<CommitDetails> {
+  public async getCommitDetails(
+    repoRoot: string,
+    commitHash: string,
+    stashRef?: string,
+  ): Promise<CommitDetails> {
     const hash = assertCommitHash(commitHash);
-    const [body, diffTree, numstat] = await Promise.all([
+    const safeStashRef = stashRef === undefined ? undefined : validateStashRef(stashRef);
+    const [body, diffTree, numstat, untrackedNumstat] = await Promise.all([
       this.runGit(['show', '-s', '--format=%B', hash], repoRoot),
       // --diff-merges=first-parent lists merge-commit changes against the first parent (matching the `<hash>^` diff);
       // -M reports renames as `R` entries with their original path.
       this.runGit(['diff-tree', '--no-commit-id', '--name-status', '-r', '--root', '-M', '--diff-merges=first-parent', '-z', hash], repoRoot),
       this.runGit(['diff-tree', '--no-commit-id', '--numstat', '-r', '--root', '-M', '--diff-merges=first-parent', '-z', hash], repoRoot),
+      safeStashRef === undefined
+        ? Promise.resolve('')
+        : this.runGit(
+            ['diff-tree', '--no-commit-id', '--root', '--numstat', '-r', '-z', `${safeStashRef}^3`],
+            repoRoot,
+          ).catch((err: unknown) => {
+            if (
+              err instanceof GitExecutionError &&
+              err.code === 'COMMAND_FAILED' &&
+              /ambiguous argument|does not exist in|invalid object name|unknown revision|bad revision/i.test(err.stderr)
+            ) {
+              return '';
+            }
+            throw err;
+          }),
     ]);
     const stats = parseDiffTreeNumstat(numstat);
     const files = parseDiffTreeOutput(diffTree).map((file) => {
       const fileStats = stats.get(file.path);
       return fileStats === undefined ? file : { ...file, ...fileStats };
     });
+    const knownPaths = new Set(files.map((file) => file.path.replace(/\\/g, '/')));
+    for (const [rawPath, fileStats] of parseDiffTreeNumstat(untrackedNumstat)) {
+      const filePath = rawPath.replace(/\\/g, '/');
+      if (!isSafeRepoRelativePath(filePath) || knownPaths.has(filePath)) {
+        continue;
+      }
+      knownPaths.add(filePath);
+      files.push({
+        status: 'A',
+        path: filePath,
+        ...fileStats,
+        deletions: 0,
+        stashUntracked: true,
+      });
+    }
     return { hash, body: body.replace(/\s+$/, ''), files };
   }
 

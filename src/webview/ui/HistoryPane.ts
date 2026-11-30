@@ -37,7 +37,7 @@ export interface HistoryPaneCallbacks {
   onCommitContextMenu(commit: CommitNode, x: number, y: number): void;
   onCopyHash(hash: string): void;
   onOpenFileDiff(hash: string, file: ChangedFileEntry): void;
-  onOpenFile?(file: { hash: string; filePath: string; status: string }): void;
+  onOpenFile?(file: { hash: string; filePath: string; status: string; stashUntracked?: boolean }): void;
   onOpenInGitGraph(): void;
   onOpenCommitInBrowser(hash: string): void;
   onSignInGitHub(): void;
@@ -84,6 +84,10 @@ export const ROW_HEIGHT = 26;
 export const MAX_RENDERED_LANES = 24;
 export const GRAPH_COLOR_COUNT = 8;
 const MIN_GRAPH_COLUMN_WIDTH = 56;
+
+export function formatLineHistoryRange(startLine: number, endLine: number): string {
+  return startLine === endLine ? `Line ${startLine}` : `Lines ${startLine}\u2013${endLine}`;
+}
 
 export function graphWidth(maxLanes: number): number {
   return Math.min(Math.max(maxLanes, 1), MAX_RENDERED_LANES) * LANE_WIDTH + LEFT_PAD * 2;
@@ -626,7 +630,7 @@ export class HistoryPane {
       return;
     }
     this.fileHistoryScope.textContent = history.kind === 'line'
-      ? `Line History: ${history.filePath} (L${history.startLine}\u2013L${history.endLine})`
+      ? `Line History: ${history.filePath} (${formatLineHistoryRange(history.startLine!, history.endLine!)})`
       : `File History: ${history.filePath}`;
     this.compareSelectedButton.disabled = state.selectedComparisonHashes.length !== 2;
   }
@@ -1089,7 +1093,12 @@ export class HistoryPane {
       openFile.title = 'Open File';
       openFile.addEventListener('click', (event) => {
         event.stopPropagation();
-        this.callbacks.onOpenFile?.({ hash: commitHash, filePath: file.path, status: file.status });
+        this.callbacks.onOpenFile?.({
+          hash: commitHash,
+          filePath: file.path,
+          status: file.status,
+          ...(file.stashUntracked === true ? { stashUntracked: true } : {}),
+        });
       });
       openFile.addEventListener('keydown', (event) => event.stopPropagation());
       fileButton.append(openFile);

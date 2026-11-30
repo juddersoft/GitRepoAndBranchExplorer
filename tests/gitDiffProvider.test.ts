@@ -30,6 +30,7 @@ import {
   formatRevisionTag,
   isAuthorizedRepoRoot,
   normalizeRepoRootPath,
+  openCommitFileDiff,
   REPOSITORY_ROOT_NOT_AUTHORIZED_MESSAGE,
   WORKSPACE_TRUST_REQUIRED_MESSAGE,
 } from '../src/git/gitDiffProvider';
@@ -121,6 +122,23 @@ describe('Phase 20 file history diff helpers', () => {
     });
     expect(mocks.showTextDocument).toHaveBeenCalledWith(
       expect.objectContaining({ path: '/src/file [COMMIT cccccccc • 2026-11-12].ts' }),
+      { preview: true },
+    );
+  });
+
+  it('opens added stash files from the third parent against an empty left side', async () => {
+    mocks.executeCommand.mockClear();
+    const hash = 'd'.repeat(40);
+    await openCommitFileDiff('/repo', hash, 'untracked.txt', 'A', undefined, true);
+    expect(mocks.executeCommand).toHaveBeenCalledWith(
+      'vscode.diff',
+      expect.objectContaining({
+        query: JSON.stringify({ repoRoot: '/repo', revSpec: `${hash}^:untracked.txt` }),
+      }),
+      expect.objectContaining({
+        query: JSON.stringify({ repoRoot: '/repo', revSpec: `${hash}^3:untracked.txt` }),
+      }),
+      `untracked.txt (${hash.slice(0, 8)}^ \u2194 ${hash.slice(0, 8)})`,
       { preview: true },
     );
   });

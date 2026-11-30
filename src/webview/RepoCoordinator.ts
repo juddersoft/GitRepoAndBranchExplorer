@@ -630,17 +630,22 @@ export class RepoCoordinator implements vscode.Disposable {
       }
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.document.uri.scheme !== 'file') {
-        void vscode.window.showInformationMessage('Select lines in a file on disk to view line history.');
+        void vscode.window.showInformationMessage('Open a file on disk to view line history.');
         return;
       }
       const target = await this.resolveHistoryFileTarget(editor.document.uri);
       if (target === null) {
         return;
       }
-      const startLine = editor.selection.start.line + 1;
-      let endLine = editor.selection.end.line + 1;
-      if (editor.selection.end.character === 0 && editor.selection.end.line > editor.selection.start.line) {
-        endLine--;
+      const startLine = editor.selection.isEmpty
+        ? editor.selection.active.line + 1
+        : editor.selection.start.line + 1;
+      let endLine = startLine;
+      if (!editor.selection.isEmpty) {
+        endLine = editor.selection.end.line + 1;
+        if (editor.selection.end.character === 0 && editor.selection.end.line > editor.selection.start.line) {
+          endLine--;
+        }
       }
       try {
         const page = await this.gitService.getLineHistory(
@@ -4174,7 +4179,10 @@ export class RepoCoordinator implements vscode.Disposable {
       return;
     }
     try {
-      const details = await this.gitService.getCommitDetails(snapshot.repoRoot, hash);
+      const stash = snapshot.stashes?.find((candidate) => candidate.hash.toLowerCase() === hash.toLowerCase());
+      const details = stash === undefined
+        ? await this.gitService.getCommitDetails(snapshot.repoRoot, hash)
+        : await this.gitService.getCommitDetails(snapshot.repoRoot, hash, stash.ref);
       this.surfaces.get(source)?.post({ type: 'commitDetails', payload: details });
     } catch (err) {
       void vscode.window.showErrorMessage(`Could not load commit ${hash.slice(0, 8)}: ${describeError(err)}`);
@@ -4190,13 +4198,25 @@ export class RepoCoordinator implements vscode.Disposable {
       return;
     }
     try {
-      await openCommitFileDiff(snapshot.repoRoot, payload.hash, payload.filePath, payload.status, payload.oldPath);
+      await openCommitFileDiff(
+        snapshot.repoRoot,
+        payload.hash,
+        payload.filePath,
+        payload.status,
+        payload.oldPath,
+        payload.stashUntracked,
+      );
     } catch (err) {
       void vscode.window.showErrorMessage(`Could not open diff: ${describeError(err)}`);
     }
   }
 
-  private async openFile(payload: { hash: string; filePath: string; status: string }): Promise<void> {
+  private async openFile(payload: {
+    hash: string;
+    filePath: string;
+    status: string;
+    stashUntracked?: boolean;
+  }): Promise<void> {
     if (!this.ensureTrustedWorkspace()) {
       return;
     }
@@ -4227,6 +4247,12 @@ export class RepoCoordinator implements vscode.Disposable {
     }
 
     try {
+      if (payload.stashUntracked === true) {
+        await vscode.window.showTextDocument(
+          buildShowUri(snapshot.repoRoot, `${payload.hash}^3:${payload.filePath}`, payload.filePath),
+        );
+        return;
+      }
       if (payload.status !== 'D') {
         try {
           const stats = await fs.promises.stat(resolvedPath);
@@ -4764,7 +4790,12 @@ export class RepoCoordinator implements vscode.Disposable {
       }
 
       try {
-        const details = await this.gitService.getCommitDetails(this.lastSnapshot.repoRoot, hash);
+        const stash = this.lastSnapshot.stashes?.find(
+          (candidate) => candidate.hash.toLowerCase() === hash.toLowerCase(),
+        );
+        const details = stash === undefined
+          ? await this.gitService.getCommitDetails(this.lastSnapshot.repoRoot, hash)
+          : await this.gitService.getCommitDetails(this.lastSnapshot.repoRoot, hash, stash.ref);
         panel.post({ type: 'commitDetails', payload: details });
         this.postActionStatus(false);
         panel.post({ type: 'revealCommit', payload: { hash, outsideGraph: true } });

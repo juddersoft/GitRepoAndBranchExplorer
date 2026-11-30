@@ -22,6 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Commit Details and file-diff views are clearer with inline per-file and per-commit diff totals, revision-aware file history, and multi-select comparison affordances.
 - Remote file URLs and hosted-browser actions preserve repository/provider context across SSH and HTTPS remotes.
 - Cherry-pick and worktree workflows provide direct, post-operation new-window actions without forcing worktree changes.
+- Stash inspection now includes files saved with `git stash -u`, including accurate added-file stats and revision-backed diffs and Open File actions.
+- View Line History is available without a text selection and opens the cursor's single line with a clean single-line range label.
 
 ### Security & Reliability
 - Boundary IPC validation now covers the additional clone, stash, tag, history, comparison, patch, amend, worktree, and remote-URL message paths.

@@ -33,6 +33,13 @@ function commandPayload(value: unknown): Record<string, unknown> | null {
 export function activate(context: vscode.ExtensionContext): void {
   const gitDiffProvider = new GitShowContentProvider();
   const coordinator = GitRepoPanel.initialize(context, gitDiffProvider);
+  context.subscriptions.push(
+    vscode.window.registerWebviewPanelSerializer(GitRepoPanel.viewType, {
+      async deserializeWebviewPanel(webviewPanel: vscode.WebviewPanel): Promise<void> {
+        GitRepoPanel.revive(webviewPanel, context.extensionUri);
+      },
+    }),
+  );
   const blameService = new GitBlameService();
   const blameController = new BlameController({
     blameService,
@@ -144,6 +151,18 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     { dispose: () => GitRepoPanel.disposeCurrent() },
   );
+  if (process.env.GRBE_INTEGRATION_TEST === '1') {
+    context.subscriptions.push(
+      vscode.commands.registerCommand(
+        'gitRepoAndBranchExplorer.__deactivateForIntegrationTest',
+        () => deactivate(),
+      ),
+      vscode.commands.registerCommand(
+        'gitRepoAndBranchExplorer.__orphanPanelForIntegrationTest',
+        () => GitRepoPanel.orphanCurrentForIntegrationTest(),
+      ),
+    );
+  }
 }
 
 export function deactivate(): void {

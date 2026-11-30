@@ -647,6 +647,7 @@ describe('openFile validation', () => {
   it('accepts safe commit-file requests', () => {
     expect(isWebviewToExtensionMessage(open({}))).toBe(true);
     expect(isWebviewToExtensionMessage(open({ status: 'D' }))).toBe(true);
+    expect(isWebviewToExtensionMessage(open({ status: 'A', stashUntracked: true }))).toBe(true);
   });
 
   it.each(['../a.ts', 'src/../../a.ts', '/a.ts', '\\a.ts', 'C:a.ts', 'C:\\a.ts', 'src\\a.ts\0'])(
@@ -659,6 +660,7 @@ describe('openFile validation', () => {
   it('rejects control characters, invalid hashes and statuses, and oversized paths', () => {
     expect(isWebviewToExtensionMessage(open({ hash: 'HEAD' }))).toBe(false);
     expect(isWebviewToExtensionMessage(open({ status: 'unknown' }))).toBe(false);
+    expect(isWebviewToExtensionMessage(open({ stashUntracked: 'yes' }))).toBe(false);
     expect(isWebviewToExtensionMessage(open({ filePath: 'a\nb' }))).toBe(false);
     expect(isWebviewToExtensionMessage(open({ filePath: 'x'.repeat(4097) }))).toBe(false);
   });

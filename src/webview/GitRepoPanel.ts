@@ -85,6 +85,7 @@ export class GitRepoPanel {
         }
       }),
     );
+    void GitRepoPanel.closeOrphanedTabs();
     return coordinator;
   }
 
@@ -100,6 +101,9 @@ export class GitRepoPanel {
     GitRepoPanel.opening = true;
     GitRepoPanel.cancelAutoClose();
     try {
+      if (!(await GitRepoPanel.closeOrphanedTabs())) {
+        return;
+      }
       const column = vscode.window.activeTextEditor?.viewColumn ?? vscode.ViewColumn.One;
       let instance = GitRepoPanel.currentPanel;
 
@@ -120,6 +124,25 @@ export class GitRepoPanel {
     } finally {
       GitRepoPanel.opening = false;
     }
+  }
+
+  public static revive(panel: vscode.WebviewPanel, extensionUri: vscode.Uri): void {
+    if (GitRepoPanel.currentPanel) {
+      panel.dispose();
+      return;
+    }
+
+    const coordinator = GitRepoPanel.coordinator;
+    if (!coordinator) {
+      panel.dispose();
+      return;
+    }
+
+    panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: getLocalResourceRoots(extensionUri),
+    };
+    GitRepoPanel.currentPanel = new GitRepoPanel(panel, extensionUri, coordinator);
   }
 
   public static async revealCommit(extensionUri: vscode.Uri, hash: string): Promise<void> {
@@ -216,6 +239,29 @@ export class GitRepoPanel {
   public static disposeCurrent(): void {
     GitRepoPanel.cancelAutoClose();
     GitRepoPanel.currentPanel?.dispose();
+  }
+
+  public static orphanCurrentForIntegrationTest(): void {
+    const orphan = GitRepoPanel.currentPanel;
+    if (!orphan) {
+      return;
+    }
+    GitRepoPanel.currentPanel = undefined;
+    orphan.coordinator.detach(orphan.surface);
+  }
+
+  private static async closeOrphanedTabs(): Promise<boolean> {
+    if (GitRepoPanel.currentPanel) {
+      return true;
+    }
+    const orphanedTabs = vscode.window.tabGroups.all
+      .flatMap((group) => group.tabs)
+      .filter(
+        (tab) =>
+          tab.input instanceof vscode.TabInputWebview &&
+          tab.input.viewType.endsWith(GitRepoPanel.viewType),
+      );
+    return orphanedTabs.length === 0 || vscode.window.tabGroups.close(orphanedTabs);
   }
 
   private static async ensureContainerSelected(instance: GitRepoPanel): Promise<void> {

@@ -17,6 +17,9 @@
   "engines": {
     "vscode": "^1.95.0"
   },
+  "activationEvents": [
+    "onWebviewPanel:gitRepoAndBranchExplorer.panel"
+  ],
   "categories": [
     "SCM Providers",
     "Other"
@@ -135,7 +138,7 @@
         },
         {
           "command": "gitRepoAndBranchExplorer.viewLineHistory",
-          "when": "resourceScheme == file && editorHasSelection",
+          "when": "resourceScheme == file",
           "group": "gitRepoAndBranchExplorer@4"
         },
         {

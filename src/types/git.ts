@@ -115,6 +115,8 @@ export interface ChangedFileEntry {
   additions?: number;
   deletions?: number;
   isBinary?: boolean;
+  /** This added file is stored in the third parent of an untracked-inclusive stash. */
+  stashUntracked?: boolean;
 }
 
 export interface RefComparisonResult {

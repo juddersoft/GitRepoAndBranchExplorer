@@ -9,8 +9,14 @@ import {
 import { computeCheckedOutPillLayout, MIN_READABLE_PILL_SCALE } from '../src/webview/ui/pillLayout';
 import { getRepoNodeKeyboardAction, getTrackingOrderSequence } from '../src/webview/ui/BranchTree';
 import { reconcileActiveRepoExpansion } from '../src/webview/ui/state';
+import { formatLineHistoryRange } from '../src/webview/ui/HistoryPane';
 
 describe('tracking indicator order', () => {
+  it('formats single and multi-line history ranges', () => {
+    expect(formatLineHistoryRange(22, 22)).toBe('Line 22');
+    expect(formatLineHistoryRange(22, 29)).toBe('Lines 22\u201329');
+  });
+
   it('uses incoming then outgoing for VS Code and outgoing then incoming for Visual Studio', () => {
     expect(getTrackingOrderSequence('vscode')).toEqual(['down', 'up']);
     expect(getTrackingOrderSequence('visualStudio')).toEqual(['up', 'down']);

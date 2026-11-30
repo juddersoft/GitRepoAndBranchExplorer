@@ -191,7 +191,7 @@ export type WebviewToExtensionMessage =
   | { type: 'copyCommitHash'; payload: { hash: string } }
   | { type: 'requestCommitDetails'; payload: { hash: string } }
   | { type: 'searchCommitsByFile'; payload: { query: string; requestId: number } }
-  | { type: 'openFile'; payload: { hash: string; filePath: string; status: string } }
+  | { type: 'openFile'; payload: { hash: string; filePath: string; status: string; stashUntracked?: boolean } }
   | { type: 'openFileDiff'; payload: OpenFileDiffPayload }
   | { type: 'openInGitGraph' }
   | { type: 'openCommitOnGitHub'; payload: { hash: string } }
@@ -216,6 +216,7 @@ export interface OpenFileDiffPayload {
   filePath: string;
   oldPath?: string;
   status: string;
+  stashUntracked?: boolean;
 }
 
 const MAX_BRANCH_NAME_LENGTH = 255;
@@ -682,11 +683,14 @@ function isCommitNodeShape(value: unknown): value is CommitNode {
 function isOpenFileDiffPayload(payload: Record<string, unknown>): boolean {
   const status = ownField(payload, 'status');
   const oldPath = ownField(payload, 'oldPath');
+  const stashUntracked = ownField(payload, 'stashUntracked');
   return (
+    hasOnlyFields(payload, ['hash', 'filePath', 'oldPath', 'status', 'stashUntracked']) &&
     isCommitHash(ownField(payload, 'hash')) &&
     isSafeRepoRelativePath(ownField(payload, 'filePath')) &&
     isChangedFileStatus(status) &&
-    (oldPath === undefined || isSafeRepoRelativePath(oldPath))
+    (oldPath === undefined || isSafeRepoRelativePath(oldPath)) &&
+    (stashUntracked === undefined || typeof stashUntracked === 'boolean')
   );
 }
 

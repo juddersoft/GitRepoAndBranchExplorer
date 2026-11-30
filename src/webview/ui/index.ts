@@ -251,9 +251,13 @@ const historyPane = new HistoryPane({
   onOpenFileDiff: (hash, file) =>
     vscode.postMessage({
       type: 'openFileDiff',
-      payload: file.oldPath === undefined
-        ? { hash, filePath: file.path, status: file.status }
-        : { hash, filePath: file.path, oldPath: file.oldPath, status: file.status },
+      payload: {
+        hash,
+        filePath: file.path,
+        status: file.status,
+        ...(file.oldPath === undefined ? {} : { oldPath: file.oldPath }),
+        ...(file.stashUntracked === true ? { stashUntracked: true } : {}),
+      },
     }),
   onOpenFile: (file) => vscode.postMessage({ type: 'openFile', payload: file }),
   onOpenInGitGraph: () => vscode.postMessage({ type: 'openInGitGraph' }),
@@ -577,4 +581,5 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
 });
 
 mount();
+persist();
 vscode.postMessage({ type: 'webviewReady' });

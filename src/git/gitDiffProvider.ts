@@ -268,10 +268,15 @@ export async function openCommitFileDiff(
   filePath: string,
   status: ChangedFileStatus,
   oldPath?: string,
+  stashUntracked = false,
 ): Promise<void> {
   const leftPath = oldPath ?? filePath;
   const leftUri = buildShowUri(repoRoot, `${hash}^:${leftPath}`, leftPath);
-  const rightUri = buildShowUri(repoRoot, `${hash}:${filePath}`, filePath);
+  const rightUri = buildShowUri(
+    repoRoot,
+    `${hash}${stashUntracked ? '^3' : ''}:${filePath}`,
+    filePath,
+  );
   const shortHash = hash.slice(0, 8);
   const name = path.posix.basename(filePath);
   const label =
