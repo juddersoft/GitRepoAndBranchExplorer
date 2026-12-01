@@ -7,6 +7,7 @@ import type { ExtensionToWebviewMessage, SyncStatePayload } from '../src/types/m
 interface TestQuickPickItem {
   label: string;
   description?: string;
+  detail?: string;
   alwaysShow?: boolean;
   value: string;
   cloneSource?: string;
@@ -127,6 +128,7 @@ const mocks = vi.hoisted(() => ({
   fsStatSync: vi.fn(),
   writeFile: vi.fn(),
   getConfiguration: vi.fn(),
+  updateConfiguration: vi.fn(),
   updateWorkspaceFolders: vi.fn(),
   cancellationListener: undefined as (() => void) | undefined,
   activeTextEditor: undefined as
@@ -209,6 +211,7 @@ vi.mock('vscode', () => {
       executeCommand: mocks.executeCommand,
     },
     ProgressLocation: { Notification: 15 },
+    ConfigurationTarget: { Global: 1 },
     RelativePattern: class {
       constructor(
         public readonly base: string,
@@ -475,6 +478,7 @@ describe('RepoCoordinator', () => {
         if (section === 'gitRepoAndBranchExplorer' && _key === 'workspaceRoot') return '/repo';
         return fallback;
       },
+      update: mocks.updateConfiguration,
     }));
     mocks.fsExistsSync.mockImplementation((value: string) => value === '/repo');
     mocks.fsStatSync.mockImplementation(() => ({ isDirectory: () => true }));
@@ -599,6 +603,95 @@ describe('RepoCoordinator', () => {
     coordinator.attach(editor);
     coordinator.handleMessage('editor', { type: 'webviewReady' });
   }
+
+  describe('Open Local Folder in Explorer', () => {
+    it('opens only exact authorized repository and snapshot worktree folders', async () => {
+      const otherRepo = '/repos/other';
+      const worktreePath = '/worktrees/feature';
+      mocks.discoverWorkspaceRepositories.mockResolvedValue([
+        { repoRoot: '/repo', repoName: 'repo', commonDir: '/repo/.git', currentBranch: 'main' },
+        { repoRoot: otherRepo, repoName: 'other', commonDir: `${otherRepo}/.git`, currentBranch: 'main' },
+      ]);
+      mocks.getRepoSnapshot.mockResolvedValue({
+        ...MAIN_AND_FEATURE(),
+        worktrees: [{
+          path: worktreePath,
+          headHash: sha('b'),
+          branchName: 'feature',
+          isDetached: false,
+          isBare: false,
+          isMain: false,
+          isCurrent: false,
+          isLocked: false,
+          isPrunable: false,
+        }],
+      });
+      await openBoth();
+
+      for (const target of ['/repo', otherRepo, worktreePath]) {
+        coordinator.handleMessage('sidebar', {
+          type: 'gitAction',
+          payload: { action: 'openInExplorer', target },
+        });
+      }
+      await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledTimes(3));
+      expect(mocks.openExternal.mock.calls.map(([uri]) => uri.fsPath)).toEqual([
+        '/repo',
+        otherRepo,
+        worktreePath,
+      ]);
+    });
+
+    it.each(['/unknown', '/repos/app-evil'])(
+      'rejects an unauthorized folder without touching the OS: %s',
+      async (target) => {
+        mocks.discoverWorkspaceRepositories.mockResolvedValue([
+          { repoRoot: '/repos/app', repoName: 'app', commonDir: '/repos/app/.git', currentBranch: 'main' },
+        ]);
+        mocks.getRepoSnapshot.mockResolvedValue({
+          ...MAIN_AND_FEATURE(),
+          repoRoot: '/repos/app',
+          repoName: 'app',
+        });
+        await openBoth();
+
+        coordinator.handleMessage('sidebar', {
+          type: 'gitAction',
+          payload: { action: 'openInExplorer', target },
+        });
+        await vi.waitFor(() => expect(mocks.showWarningMessage).toHaveBeenCalledWith(
+          'That local folder is not a known repository or worktree.',
+        ));
+        expect(mocks.stat).not.toHaveBeenCalled();
+        expect(mocks.openExternal).not.toHaveBeenCalled();
+      },
+    );
+
+    it('warns when an authorized folder no longer exists', async () => {
+      await openBoth();
+      mocks.stat.mockRejectedValueOnce(new Error('ENOENT'));
+
+      coordinator.handleMessage('sidebar', {
+        type: 'gitAction',
+        payload: { action: 'openInExplorer', target: '/repo' },
+      });
+      await vi.waitFor(() => expect(mocks.showWarningMessage).toHaveBeenCalledWith(
+        'Local folder no longer exists: /repo',
+      ));
+      expect(mocks.openExternal).not.toHaveBeenCalled();
+    });
+
+    it('blocks local folder opening in an untrusted workspace', () => {
+      mocks.isTrusted = false;
+      coordinator.handleMessage('sidebar', {
+        type: 'gitAction',
+        payload: { action: 'openInExplorer', target: '/repo' },
+      });
+      expect(mocks.stat).not.toHaveBeenCalled();
+      expect(mocks.openExternal).not.toHaveBeenCalled();
+      expect(mocks.discoverWorkspaceRepositories).not.toHaveBeenCalled();
+    });
+  });
 
   describe('commit and file convenience actions', () => {
     const currentHash = sha('a');
@@ -3992,12 +4085,14 @@ describe('RepoCoordinator', () => {
       get: (_key: string, fallback: unknown) =>
         section === 'gitRepoAndBranchExplorer' && _key === 'workspaceRoot' ? '/repo' :
           section === 'github-enterprise' && _key === 'uri' ? '' : fallback,
+      update: mocks.updateConfiguration,
     }));
     mocks.listGitHubEnterpriseRepos.mockResolvedValue([
       { provider: 'githubEnterprise', fullName: 'acme/project', cloneUrl: 'https://git.corp.example.com/acme/project.git' },
     ]);
     chooseCloneSource({ label: 'Browse GitHub Enterprise (*.ghe.com / Server)', value: 'githubEnterprise' });
     mocks.showQuickPick
+      .mockResolvedValueOnce('Use for this clone only')
       .mockResolvedValueOnce({
         label: 'acme/project',
         repo: { provider: 'githubEnterprise', fullName: 'acme/project', cloneUrl: 'https://git.corp.example.com/acme/project.git' },
@@ -4010,6 +4105,188 @@ describe('RepoCoordinator', () => {
     await coordinator.cloneRepository();
     expect(mocks.listGitHubEnterpriseRepos).toHaveBeenCalledWith('https://git.corp.example.com', 'token');
   });
+
+  it('prefers a valid extension GitHub Enterprise URL and shows it in the clone picker', async () => {
+    mocks.getConfiguration.mockImplementation((section: string) => ({
+      get: (_key: string, fallback: unknown) => {
+        if (section === 'gitRepoAndBranchExplorer' && _key === 'workspaceRoot') return '/repo';
+        if (section === 'gitRepoAndBranchExplorer' && _key === 'clone.defaultGitHubEnterpriseUrl') {
+          return 'https://extension.ghe.com';
+        }
+        if (section === 'github-enterprise' && _key === 'uri') return 'https://vscode.ghe.com';
+        return fallback;
+      },
+      update: mocks.updateConfiguration,
+    }));
+    mocks.listGitHubEnterpriseRepos.mockResolvedValue([
+      { provider: 'githubEnterprise', fullName: 'acme/project', cloneUrl: 'https://extension.ghe.com/acme/project.git' },
+    ]);
+    chooseCloneSource({ label: 'Browse GitHub Enterprise (*.ghe.com / Server)', value: 'githubEnterprise' });
+    mocks.showQuickPick
+      .mockResolvedValueOnce({
+        label: 'acme/project',
+        repo: { provider: 'githubEnterprise', fullName: 'acme/project', cloneUrl: 'https://extension.ghe.com/acme/project.git' },
+      })
+      .mockResolvedValueOnce({ label: 'Clone into Workspace Root', detail: '/repo', useWorkspaceRoot: true })
+      .mockResolvedValueOnce(undefined);
+    mocks.showInputBox.mockResolvedValueOnce('project');
+
+    await coordinator.cloneRepository();
+
+    expect(mocks.quickPickInstances[0]?.items).toContainEqual(
+      expect.objectContaining({
+        value: 'githubEnterprise',
+        detail: 'Using https://extension.ghe.com',
+      }),
+    );
+    expect(mocks.listGitHubEnterpriseRepos).toHaveBeenCalledWith('https://extension.ghe.com', 'token');
+    expect(mocks.showInputBox).not.toHaveBeenCalledWith(expect.objectContaining({
+      title: 'GitHub Enterprise',
+    }));
+  });
+
+  it('falls back to VS Code github-enterprise.uri when the extension default is empty', async () => {
+    mocks.getConfiguration.mockImplementation((section: string) => ({
+      get: (_key: string, fallback: unknown) => {
+        if (section === 'gitRepoAndBranchExplorer' && _key === 'workspaceRoot') return '/repo';
+        if (section === 'github-enterprise' && _key === 'uri') return 'https://vscode.ghe.com';
+        return fallback;
+      },
+      update: mocks.updateConfiguration,
+    }));
+    mocks.listGitHubEnterpriseRepos.mockResolvedValue([]);
+    chooseCloneSource({ label: 'Browse GitHub Enterprise (*.ghe.com / Server)', value: 'githubEnterprise' });
+    mocks.showQuickPick.mockResolvedValueOnce(undefined);
+
+    await coordinator.cloneRepository();
+
+    expect(mocks.listGitHubEnterpriseRepos).toHaveBeenCalledWith('https://vscode.ghe.com', 'token');
+    expect(mocks.quickPickInstances[0]?.items).toContainEqual(
+      expect.objectContaining({
+        value: 'githubEnterprise',
+        detail: 'Using https://vscode.ghe.com',
+      }),
+    );
+  });
+
+  it('does not warn for an invalid extension default and pre-fills it for correction', async () => {
+    mocks.getConfiguration.mockImplementation((section: string) => ({
+      get: (_key: string, fallback: unknown) => {
+        if (section === 'gitRepoAndBranchExplorer' && _key === 'workspaceRoot') return '/repo';
+        if (section === 'gitRepoAndBranchExplorer' && _key === 'clone.defaultGitHubEnterpriseUrl') {
+          return ' http://invalid.example.com ';
+        }
+        if (section === 'github-enterprise' && _key === 'uri') return 'https://vscode.ghe.com';
+        return fallback;
+      },
+      update: mocks.updateConfiguration,
+    }));
+    chooseCloneSource({ label: 'Browse GitHub Enterprise (*.ghe.com / Server)', value: 'githubEnterprise' });
+    mocks.showInputBox.mockResolvedValueOnce(undefined);
+
+    await coordinator.cloneRepository();
+
+    expect(mocks.showWarningMessage).not.toHaveBeenCalled();
+    expect(mocks.showInputBox).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'GitHub Enterprise',
+      value: ' http://invalid.example.com ',
+    }));
+    expect(mocks.listGitHubEnterpriseRepos).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['nothing is stored', '', 'https://Acme.ghe.com/', 'https://acme.ghe.com'],
+    ['the stored value differs', 'https://old.ghe.com', 'https://New.ghe.com/', 'https://new.ghe.com'],
+  ])('offers to save an entered Enterprise URL when %s', async (_label, storedUrl, enteredUrl, normalizedUrl) => {
+    let extensionSettingReads = 0;
+    mocks.getConfiguration.mockImplementation((section: string) => ({
+      get: (_key: string, fallback: unknown) => {
+        if (section === 'gitRepoAndBranchExplorer' && _key === 'workspaceRoot') return '/repo';
+        if (section === 'gitRepoAndBranchExplorer' && _key === 'clone.defaultGitHubEnterpriseUrl') {
+          extensionSettingReads++;
+          return extensionSettingReads <= 2 ? (storedUrl ? '' : storedUrl) : storedUrl;
+        }
+        if (section === 'github-enterprise' && _key === 'uri') return '';
+        return fallback;
+      },
+      update: mocks.updateConfiguration,
+    }));
+    mocks.listGitHubEnterpriseRepos.mockResolvedValue([]);
+    chooseCloneSource({ label: 'Browse GitHub Enterprise (*.ghe.com / Server)', value: 'githubEnterprise' });
+    mocks.showInputBox.mockResolvedValueOnce(enteredUrl);
+    mocks.showQuickPick
+      .mockResolvedValueOnce('Save as default for next time')
+      .mockResolvedValueOnce(undefined);
+
+    await coordinator.cloneRepository();
+
+    expect(mocks.showQuickPick).toHaveBeenCalledWith(
+      ['Save as default for next time', 'Use for this clone only'],
+      expect.objectContaining({
+        title: 'Save GitHub Enterprise URL?',
+        placeHolder: `Save ${normalizedUrl} as your default GitHub Enterprise URL for next time?`,
+      }),
+    );
+    expect(mocks.updateConfiguration).toHaveBeenCalledWith(
+      'clone.defaultGitHubEnterpriseUrl',
+      normalizedUrl,
+      1,
+    );
+    expect(mocks.listGitHubEnterpriseRepos).toHaveBeenCalledWith(normalizedUrl, 'token');
+  });
+
+  it('does not offer to save an entered URL matching the stored URL after normalization', async () => {
+    let extensionSettingReads = 0;
+    mocks.getConfiguration.mockImplementation((section: string) => ({
+      get: (_key: string, fallback: unknown) => {
+        if (section === 'gitRepoAndBranchExplorer' && _key === 'workspaceRoot') return '/repo';
+        if (section === 'gitRepoAndBranchExplorer' && _key === 'clone.defaultGitHubEnterpriseUrl') {
+          extensionSettingReads++;
+          return extensionSettingReads <= 2 ? '' : 'https://Acme.ghe.com/';
+        }
+        if (section === 'github-enterprise' && _key === 'uri') return '';
+        return fallback;
+      },
+      update: mocks.updateConfiguration,
+    }));
+    mocks.listGitHubEnterpriseRepos.mockResolvedValue([]);
+    chooseCloneSource({ label: 'Browse GitHub Enterprise (*.ghe.com / Server)', value: 'githubEnterprise' });
+    mocks.showInputBox.mockResolvedValueOnce('https://acme.ghe.com');
+    mocks.showQuickPick.mockResolvedValueOnce(undefined);
+
+    await coordinator.cloneRepository();
+
+    expect(mocks.showQuickPick).toHaveBeenCalledTimes(1);
+    expect(mocks.showQuickPick.mock.calls[0][1]).toEqual(expect.objectContaining({
+      title: 'Choose GitHub Enterprise Repository',
+    }));
+    expect(mocks.updateConfiguration).not.toHaveBeenCalled();
+  });
+
+  it.each(['Use for this clone only', undefined])(
+    'continues without saving when the save prompt returns %s',
+    async (saveChoice) => {
+      mocks.getConfiguration.mockImplementation((section: string) => ({
+        get: (_key: string, fallback: unknown) => {
+          if (section === 'gitRepoAndBranchExplorer' && _key === 'workspaceRoot') return '/repo';
+          if (section === 'github-enterprise' && _key === 'uri') return '';
+          return fallback;
+        },
+        update: mocks.updateConfiguration,
+      }));
+      mocks.listGitHubEnterpriseRepos.mockResolvedValue([]);
+      chooseCloneSource({ label: 'Browse GitHub Enterprise (*.ghe.com / Server)', value: 'githubEnterprise' });
+      mocks.showInputBox.mockResolvedValueOnce('https://acme.ghe.com/');
+      mocks.showQuickPick
+        .mockResolvedValueOnce(saveChoice)
+        .mockResolvedValueOnce(undefined);
+
+      await coordinator.cloneRepository();
+
+      expect(mocks.updateConfiguration).not.toHaveBeenCalled();
+      expect(mocks.listGitHubEnterpriseRepos).toHaveBeenCalledWith('https://acme.ghe.com', 'token');
+    },
+  );
 
   it('falls back to manual Azure DevOps organization after discovery fails', async () => {
     mocks.listAzureDevOpsOrganizations.mockRejectedValue(new Error('profile unavailable'));

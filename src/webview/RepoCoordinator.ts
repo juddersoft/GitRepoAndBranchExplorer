@@ -59,6 +59,43 @@ export const GIT_WATCH_DEBOUNCE_MS = 400;
 export const WORKSPACE_TRUST_ERROR_MESSAGE =
   'Trust this workspace in VS Code before using Git Repo & Branch Explorer. Git commands are disabled in untrusted workspaces.';
 
+export type GitHubEnterpriseUrlResolution =
+  | {
+      readonly kind: 'resolved';
+      readonly url: string;
+      readonly source: 'extensionSetting' | 'vscodeSetting';
+    }
+  | {
+      readonly kind: 'prompt';
+      readonly value: string;
+      readonly invalidExtensionSetting: boolean;
+    };
+
+export function normalizeGitHubEnterpriseUrl(rawUrl: string): string | undefined {
+  return resolveGitHubEnterpriseApiBaseUrl(rawUrl)?.webBaseUrl;
+}
+
+export function resolveGitHubEnterpriseUrlSettings(
+  extensionSetting: string,
+  vscodeSetting: string,
+): GitHubEnterpriseUrlResolution {
+  const extensionUrl = extensionSetting.trim();
+  if (extensionUrl.length > 0) {
+    const normalized = normalizeGitHubEnterpriseUrl(extensionUrl);
+    if (normalized) {
+      return { kind: 'resolved', url: normalized, source: 'extensionSetting' };
+    }
+    return { kind: 'prompt', value: extensionSetting, invalidExtensionSetting: true };
+  }
+
+  const vscodeUrl = vscodeSetting.trim();
+  const normalizedVscodeUrl = normalizeGitHubEnterpriseUrl(vscodeUrl);
+  if (normalizedVscodeUrl) {
+    return { kind: 'resolved', url: normalizedVscodeUrl, source: 'vscodeSetting' };
+  }
+  return { kind: 'prompt', value: vscodeUrl, invalidExtensionSetting: false };
+}
+
 /** Prefers Git's own `fatal:`/`error:` line, since network commands print progress to stderr first. */
 function describeError(err: unknown): string {
   if (err instanceof GitExecutionError) {
@@ -1257,10 +1294,17 @@ export class RepoCoordinator implements vscode.Disposable {
       readonly value: 'url' | 'direct' | 'github' | 'githubEnterprise' | 'azureDevOps';
       readonly cloneSource?: string;
     };
+    const enterpriseResolution = this.getGitHubEnterpriseUrlResolution();
     const providers: readonly CloneSourceItem[] = [
       { label: 'Clone from URL or Local Folder...', value: 'url' },
       { label: 'Browse GitHub (github.com)', value: 'github' },
-      { label: 'Browse GitHub Enterprise (*.ghe.com / Server)', value: 'githubEnterprise' },
+      {
+        label: 'Browse GitHub Enterprise (*.ghe.com / Server)',
+        value: 'githubEnterprise',
+        ...(enterpriseResolution.kind === 'resolved'
+          ? { detail: `Using ${enterpriseResolution.url}` }
+          : {}),
+      },
       { label: 'Browse Azure DevOps', value: 'azureDevOps' },
     ];
     const providerLabels = new Set(providers.map((provider) => provider.label));
@@ -1304,6 +1348,16 @@ export class RepoCoordinator implements vscode.Disposable {
       ];
       quickPick.show();
     });
+  }
+
+  private getGitHubEnterpriseUrlResolution(): GitHubEnterpriseUrlResolution {
+    const extensionSetting = vscode.workspace
+      .getConfiguration('gitRepoAndBranchExplorer')
+      .get<string>('clone.defaultGitHubEnterpriseUrl', '');
+    const vscodeSetting = vscode.workspace
+      .getConfiguration('github-enterprise')
+      .get<string>('uri', '');
+    return resolveGitHubEnterpriseUrlSettings(extensionSetting, vscodeSetting);
   }
 
   private async resolveCloneSource(
@@ -1360,17 +1414,14 @@ export class RepoCoordinator implements vscode.Disposable {
     }
 
     if (source === 'githubEnterprise') {
-      const configured = vscode.workspace
-        .getConfiguration('github-enterprise')
-        .get<string>('uri', '')
-        .trim();
-      let enterpriseUri = resolveGitHubEnterpriseApiBaseUrl(configured) ? configured : '';
+      const configured = this.getGitHubEnterpriseUrlResolution();
+      let enterpriseUri = configured.kind === 'resolved' ? configured.url : '';
       if (!enterpriseUri) {
         const entered = await vscode.window.showInputBox({
           title: 'GitHub Enterprise',
           prompt: 'GitHub Enterprise server URL',
           placeHolder: 'https://your-company.ghe.com',
-          value: configured,
+          value: configured.kind === 'prompt' ? configured.value : '',
           ignoreFocusOut: true,
           validateInput: (value) =>
             resolveGitHubEnterpriseApiBaseUrl(value)
@@ -1380,7 +1431,36 @@ export class RepoCoordinator implements vscode.Disposable {
         if (entered === undefined) {
           return null;
         }
-        enterpriseUri = entered.trim();
+        const normalizedUrl = normalizeGitHubEnterpriseUrl(entered);
+        if (!normalizedUrl) {
+          void vscode.window.showWarningMessage(
+            'Enter a valid GitHub Enterprise HTTPS base URL such as https://your-company.ghe.com.',
+          );
+          return null;
+        }
+        enterpriseUri = normalizedUrl;
+
+        const extensionConfiguration = vscode.workspace.getConfiguration('gitRepoAndBranchExplorer');
+        const storedUrl = extensionConfiguration
+          .get<string>('clone.defaultGitHubEnterpriseUrl', '')
+          .trim();
+        if (normalizeGitHubEnterpriseUrl(storedUrl) !== normalizedUrl) {
+          const saveChoice = await vscode.window.showQuickPick(
+            ['Save as default for next time', 'Use for this clone only'],
+            {
+              title: 'Save GitHub Enterprise URL?',
+              placeHolder: `Save ${normalizedUrl} as your default GitHub Enterprise URL for next time?`,
+              ignoreFocusOut: true,
+            },
+          );
+          if (saveChoice === 'Save as default for next time') {
+            await extensionConfiguration.update(
+              'clone.defaultGitHubEnterpriseUrl',
+              normalizedUrl,
+              vscode.ConfigurationTarget.Global,
+            );
+          }
+        }
       }
       const session = await this.getAuthenticationSession('github-enterprise', ['repo', 'read:org']);
       if (!session) {
@@ -1958,6 +2038,9 @@ export class RepoCoordinator implements vscode.Disposable {
       case 'createWorktree':
         await this.handleCreateWorktree(target);
         break;
+      case 'openInExplorer':
+        await this.handleOpenInExplorer(target);
+        break;
       case 'openWorktree':
         await this.handleOpenWorktree(target);
         break;
@@ -1981,6 +2064,42 @@ export class RepoCoordinator implements vscode.Disposable {
         await this.handleRefComparison(action, target);
         break;
     }
+  }
+
+  private resolveAuthorizedLocalFolder(target: string | undefined): string | undefined {
+    if (target === undefined || target.trim().length === 0) {
+      return undefined;
+    }
+    const canonicalTarget = canonicalizeRepoPath(target);
+    const authoritativePaths = [
+      ...this.discoveredRepos.map((repo) => repo.repoRoot),
+      ...(this.lastSnapshot === null ? [] : [this.lastSnapshot.repoRoot]),
+      ...(this.lastSnapshot?.worktrees ?? []).map((worktree) => worktree.path),
+    ];
+    return authoritativePaths.find(
+      (authorizedPath) => canonicalizeRepoPath(authorizedPath) === canonicalTarget,
+    );
+  }
+
+  private async handleOpenInExplorer(target: string | undefined): Promise<void> {
+    const resolvedPath = this.resolveAuthorizedLocalFolder(target);
+    if (resolvedPath === undefined) {
+      void vscode.window.showWarningMessage(
+        'That local folder is not a known repository or worktree.',
+      );
+      return;
+    }
+    try {
+      const stat = await fs.promises.stat(resolvedPath);
+      if (!stat.isDirectory()) {
+        void vscode.window.showWarningMessage(`Local folder no longer exists: ${resolvedPath}`);
+        return;
+      }
+    } catch {
+      void vscode.window.showWarningMessage(`Local folder no longer exists: ${resolvedPath}`);
+      return;
+    }
+    await vscode.env.openExternal(vscode.Uri.file(resolvedPath));
   }
 
   private async handleAmendCommit(targetHash?: string): Promise<void> {

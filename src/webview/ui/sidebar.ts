@@ -119,6 +119,14 @@ function runRefMenuAction(id: MenuActionId, target: RefTarget): void {
         postGitAction('openWorktree', target.branch.worktreePath);
       }
       break;
+    case 'openInExplorer':
+      if (target.kind === 'local') {
+        const folderPath = target.worktreePath || state.snapshot?.repoRoot || state.activeRepoRoot;
+        if (folderPath) {
+          postGitAction('openInExplorer', folderPath);
+        }
+      }
+      break;
     case 'resetMixed':
     case 'resetHard':
       postGitAction(id, target.fullName);
@@ -169,6 +177,9 @@ function runRepoMenuAction(id: MenuActionId, repoRoot: string): void {
       postGitAction(id);
       break;
     case 'removeRepoFromWorkspace':
+      postGitAction(id, repoRoot);
+      break;
+    case 'openInExplorer':
       postGitAction(id, repoRoot);
       break;
     case 'newBranch':
@@ -265,7 +276,12 @@ function showWorktreeContextMenu(
   y: number,
 ): void {
   contextMenu.show(x, y, buildWorktreeMenu(worktree), (id) => {
-    if (id === 'openWorktree' || id === 'removeWorktree' || id === 'copyWorktreePath') {
+    if (
+      id === 'openWorktree' ||
+      id === 'openInExplorer' ||
+      id === 'removeWorktree' ||
+      id === 'copyWorktreePath'
+    ) {
       postGitAction(id, worktree.path);
     }
   });

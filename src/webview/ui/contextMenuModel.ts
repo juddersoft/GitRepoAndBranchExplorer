@@ -34,6 +34,7 @@ export type MenuActionId =
   | 'isolate'
   | 'deleteBranch'
   | 'createWorktree'
+  | 'openInExplorer'
   | 'openWorktree'
   | 'removeWorktree'
   | 'copyWorktreePath'
@@ -276,6 +277,7 @@ export function buildRefMenu(snapshot: RepoSnapshot, state: ExplorerUiState, tar
       'Check Out',
       firstReason(busy, isCheckedOut && 'Already checked out.', isCheckedOutInOtherWorktree && 'Checked out in another worktree'),
     ),
+    item('openInExplorer', 'Open Local Folder in Explorer'),
     ...(isCheckedOutInOtherWorktree
       ? [item('openWorktree', 'Open Worktree in New Window', firstReason(busy))]
       : []),
@@ -379,6 +381,7 @@ export function buildRepoMenu(
       'Open Repository in Browser',
       firstReason(!state.integrations.remoteWebUrl && 'This repository has no supported remote web URL.'),
     ),
+    item('openInExplorer', 'Open Local Folder in Explorer'),
     SEPARATOR,
     item('newBranch', 'New Branch\u2026', firstReason(busy)),
     item('createWorktree', 'New Worktree\u2026', firstReason(busy)),
@@ -409,6 +412,7 @@ function isWorkspaceFolderRepo(repoRoot: string, repos: readonly WorkspaceRepoIn
 export function buildInactiveRepoMenu(repo: WorkspaceRepoInfo): MenuEntry[] {
   return [
     item('selectRepository', 'Switch to Repository'),
+    item('openInExplorer', 'Open Local Folder in Explorer'),
     ...(repo.isWorkspaceFolder === true
       ? [
           SEPARATOR,
@@ -429,6 +433,7 @@ export function buildWorktreeMenu(worktree: WorktreeInfo): MenuEntry[] {
       'Open in New Window',
       worktree.isCurrent ? 'Already open in this window' : undefined,
     ),
+    item('openInExplorer', 'Open Local Folder in Explorer'),
     item('copyWorktreePath', 'Copy Worktree Path'),
     SEPARATOR,
     item(

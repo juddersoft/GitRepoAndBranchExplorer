@@ -78,6 +78,8 @@ export interface RefTarget {
   tipHash: string;
   /** The branch record for local/remote refs; null for tags. */
   branch: BranchInfo | null;
+  /** The linked worktree path, when this local branch is checked out in one. */
+  worktreePath?: string;
 }
 
 export function branchRefTarget(branch: BranchInfo): RefTarget {
@@ -87,6 +89,7 @@ export function branchRefTarget(branch: BranchInfo): RefTarget {
     fullName: branch.fullName,
     tipHash: branch.tipHash,
     branch,
+    ...(branch.worktreePath == null ? {} : { worktreePath: branch.worktreePath }),
   };
 }
 

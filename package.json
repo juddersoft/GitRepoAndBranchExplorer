@@ -2,7 +2,7 @@
   "name": "git-repo-and-branch-explorer",
   "displayName": "Git Repo & Branch Explorer",
   "description": "Visual Studio-style Git Repository explorer: branch/remote/tag tree in the Activity Bar, multi-lane SVG commit graph and history timeline in the editor, file diff inspection, and GitHub/Git Graph integration.",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "publisher": "juddersoft",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -194,6 +194,11 @@
           "type": "string",
           "default": "",
           "description": "Optional parent folder path scanned shallowly (up to 2 levels deep) to discover additional Git repositories under Repos:."
+        },
+        "gitRepoAndBranchExplorer.clone.defaultGitHubEnterpriseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Default GitHub Enterprise base web URL (for example, https://your-company.ghe.com) used when cloning from GitHub Enterprise. When left empty, the extension automatically falls back to VS Code's github-enterprise.uri setting before prompting."
         },
         "gitRepoAndBranchExplorer.blame.enabled": {
           "type": "boolean",

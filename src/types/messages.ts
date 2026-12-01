@@ -46,6 +46,7 @@ export type GitAction =
   | 'compareWithCurrent'
   | 'compareWithOther'
   | 'createWorktree'
+  | 'openInExplorer'
   | 'openWorktree'
   | 'removeWorktree'
   | 'copyWorktreePath'
@@ -90,6 +91,7 @@ export const GIT_ACTION_LABELS: Readonly<Record<GitAction, string>> = {
   amendCommit: 'Amend Last Commit',
   createPatch: 'Create Patch',
   applyPatch: 'Apply Patch',
+  openInExplorer: 'Open Local Folder in Explorer',
 };
 
 /** What a `gitAction` must carry in `target`: nothing, a ref/hash, a path, or a stash reflog selector. */
@@ -126,6 +128,7 @@ export const GIT_ACTION_TARGETS: Readonly<Record<GitAction, GitActionTargetKind>
   compareWithCurrent: 'refOrCommit',
   compareWithOther: 'refOrCommit',
   createWorktree: 'optionalRef',
+  openInExplorer: 'path',
   openWorktree: 'path',
   removeWorktree: 'path',
   copyWorktreePath: 'path',

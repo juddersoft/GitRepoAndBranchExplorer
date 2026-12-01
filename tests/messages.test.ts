@@ -169,6 +169,16 @@ describe('gitAction validation', () => {
     }
   });
 
+  it('validates open-in-Explorer folder paths without browser-import restrictions', () => {
+    for (const target of ['/repo', 'C:\\worktrees\\feature branch']) {
+      expect(isWebviewToExtensionMessage(gitAction({ action: 'openInExplorer', target }))).toBe(true);
+    }
+    for (const target of ['', '   ', 'bad\0path', 'bad\npath', 'x'.repeat(4097)]) {
+      expect(isWebviewToExtensionMessage(gitAction({ action: 'openInExplorer', target }))).toBe(false);
+    }
+    expect(isWebviewToExtensionMessage(gitAction({ action: 'openInExplorer' }))).toBe(false);
+  });
+
   it('requires a control-free path for workspace-folder removal', () => {
     expect(isWebviewToExtensionMessage(gitAction({
       action: 'removeRepoFromWorkspace',

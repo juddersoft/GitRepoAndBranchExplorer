@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BranchInfo, CommitNode, FileHistoryCommit, RepoSnapshot } from '../src/types/git';
-import { buildCommitMenu, buildFileHistoryCommitMenu, buildRefMenu, buildRepoMenu, buildSettingsMenu, buildStashMenu, buildWorktreeMenu, clampMenuPosition, pullPushDisabledReason } from '../src/webview/ui/contextMenuModel';
+import { buildCommitMenu, buildFileHistoryCommitMenu, buildInactiveRepoMenu, buildRefMenu, buildRepoMenu, buildSettingsMenu, buildStashMenu, buildWorktreeMenu, clampMenuPosition, pullPushDisabledReason } from '../src/webview/ui/contextMenuModel';
 import type { MenuActionId, MenuEntry } from '../src/webview/ui/contextMenuModel';
 import type { ExplorerUiState } from '../src/webview/ui/state';
 import { branchRefTarget, createInitialState, tagRefTarget } from '../src/webview/ui/state';
@@ -182,7 +182,7 @@ describe('buildRefMenu: local branches', () => {
 
   it('offers the full branch menu', () => {
     expect(ids(buildRefMenu(snapshot, state(), branchRefTarget(feature)))).toEqual([
-      'checkout', 'merge', 'rebase', 'compareWithCurrent', 'compareWithOther', 'resetMixed', 'resetHard',
+      'checkout', 'openInExplorer', 'merge', 'rebase', 'compareWithCurrent', 'compareWithOther', 'resetMixed', 'resetHard',
       'pull', 'push', 'pushAndOpenPr', 'fetch', 'createPrInBrowser', 'openBranchInBrowser',
       'createBranchHere', 'createWorktree', 'stashChanges', 'renameBranch', 'untrackBranch', 'isolate', 'deleteBranch',
     ]);
@@ -232,7 +232,7 @@ describe('buildRefMenu: local branches', () => {
   it('enables checkout, merge, rebase and delete for another branch, but not pull/push', () => {
     const menu = buildRefMenu(snapshot, state(), branchRefTarget(feature));
     expect(enabled(menu)).toEqual([
-      'checkout', 'merge', 'rebase', 'compareWithCurrent', 'compareWithOther', 'resetMixed', 'resetHard',
+      'checkout', 'openInExplorer', 'merge', 'rebase', 'compareWithCurrent', 'compareWithOther', 'resetMixed', 'resetHard',
       'push', 'fetch', 'createBranchHere', 'createWorktree', 'renameBranch', 'isolate', 'deleteBranch',
     ]);
     expect(item(menu, 'pull').reason).toMatch(/check out/i);
@@ -246,7 +246,7 @@ describe('buildRefMenu: local branches', () => {
       expect(item(menu, id).enabled, id).toBe(false);
     }
     expect(enabled(menu)).toEqual([
-      'compareWithOther', 'resetMixed', 'resetHard', 'pull', 'push', 'fetch', 'createBranchHere',
+      'openInExplorer', 'compareWithOther', 'resetMixed', 'resetHard', 'pull', 'push', 'fetch', 'createBranchHere',
       'stashChanges', 'renameBranch', 'untrackBranch', 'isolate',
     ]);
   });
@@ -293,7 +293,7 @@ describe('buildRefMenu: local branches', () => {
 
   it('disables every mutation while another operation is running', () => {
     const menu = buildRefMenu(snapshot, state({ isBusy: true }), branchRefTarget(feature));
-    expect(enabled(menu)).toEqual(['isolate']);
+    expect(enabled(menu)).toEqual(['openInExplorer', 'isolate']);
     expect(item(menu, 'checkout').reason).toMatch(/running/i);
   });
 
@@ -320,6 +320,17 @@ describe('buildRefMenu: local branches', () => {
     expect(item(buildWorktreeMenu(mainWorktree), 'openWorktree').reason).toBe('Already open in this window');
     expect(item(buildWorktreeMenu(mainWorktree), 'removeWorktree').reason).toBe('Cannot remove the main worktree');
     expect(item(buildWorktreeMenu({ ...mainWorktree, isMain: false, isCurrent: false, path: '/feature' }), 'removeWorktree').enabled).toBe(true);
+    expect(item(buildWorktreeMenu(mainWorktree), 'openInExplorer')).toMatchObject({
+      enabled: true,
+      label: 'Open Local Folder in Explorer',
+    });
+  });
+
+  it('offers Open Local Folder in Explorer for checked-out and non-checked-out local branches only', () => {
+    expect(item(buildRefMenu(snapshot, state(), branchRefTarget(main)), 'openInExplorer').enabled).toBe(true);
+    expect(item(buildRefMenu(snapshot, state(), branchRefTarget(feature)), 'openInExplorer').enabled).toBe(true);
+    expect(ids(buildRefMenu(snapshot, state(), branchRefTarget(originFeature)))).not.toContain('openInExplorer');
+    expect(ids(buildRefMenu(snapshot, state(), tagRefTarget(snapshot.tags[0])))).not.toContain('openInExplorer');
   });
 
   it('builds apply, pop and drop stash actions with busy guards', () => {
@@ -646,15 +657,33 @@ describe('buildRepoMenu', () => {
   it('offers only repository-scoped actions', () => {
     const menu = menuFor(snapshot);
     expect(ids(menu)).toEqual([
-      'fetchTracked', 'pull', 'push', 'pushAndOpenPr', 'createPrInBrowser', 'openRepoInBrowser',
+      'fetchTracked', 'pull', 'push', 'pushAndOpenPr', 'createPrInBrowser', 'openRepoInBrowser', 'openInExplorer',
       'newBranch', 'createWorktree', 'stashChanges', 'applyPatch', 'refresh',
     ]);
     expect(enabled(menu)).toEqual([
-      'fetchTracked', 'pull', 'push', 'newBranch', 'createWorktree', 'stashChanges', 'applyPatch', 'refresh',
+      'fetchTracked', 'pull', 'push', 'openInExplorer', 'newBranch', 'createWorktree', 'stashChanges', 'applyPatch', 'refresh',
     ]);
     expect(ids(menu).indexOf('applyPatch')).toBe(ids(menu).indexOf('stashChanges') + 1);
     expect(item(menu, 'push').label).toBe('Push');
     expect(item(menu, 'stashChanges').label).toBe('Stash Changes...');
+    expect(item(menu, 'openInExplorer')).toMatchObject({
+      enabled: true,
+      label: 'Open Local Folder in Explorer',
+    });
+  });
+
+  it('always offers Open Local Folder in Explorer for inactive repositories', () => {
+    const repo = {
+      repoRoot: '/repos/inactive',
+      repoName: 'inactive',
+      commonDir: '/repos/inactive/.git',
+      currentBranch: 'main',
+      isDetachedHead: false,
+    };
+    expect(item(buildInactiveRepoMenu(repo), 'openInExplorer')).toMatchObject({
+      enabled: true,
+      label: 'Open Local Folder in Explorer',
+    });
   });
 
   it('offers workspace removal only for an exact workspace-folder repository', () => {
@@ -789,7 +818,7 @@ describe('buildRepoMenu', () => {
 
   it('disables Fetch, Pull, Push and New Branch while busy, but still allows Refresh', () => {
     const menu = menuFor(snapshot, { isBusy: true });
-    expect(enabled(menu)).toEqual(['refresh']);
+    expect(enabled(menu)).toEqual(['openInExplorer', 'refresh']);
     expect(item(menu, 'fetchTracked').reason).toMatch(/running/i);
     expect(item(menu, 'applyPatch')).toMatchObject({
       enabled: false,
