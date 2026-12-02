@@ -165,6 +165,40 @@ describe('repository discovery', () => {
     );
   });
 
+  it('inspects candidates concurrently while preserving deterministic output order', async () => {
+    const root = await tempDirectory();
+    const names = ['echo', 'alpha', 'delta', 'bravo', 'charlie'];
+    for (const name of names) {
+      await fs.promises.mkdir(path.join(root, name, '.git'), { recursive: true });
+    }
+    let active = 0;
+    let maxActive = 0;
+    const runner: RepoGitRunner = async (args, cwd) => {
+      if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        const delay = (5 - names.indexOf(path.basename(cwd))) * 5;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        active--;
+        return `${cwd}\n.git\n`;
+      }
+      if (args[0] === 'symbolic-ref') {
+        return 'refs/heads/main\n';
+      }
+      throw new Error(`Unexpected command: ${args.join(' ')}`);
+    };
+
+    const repositories = await discoverWorkspaceRepositories([], root, runner);
+
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(4);
+    expect(repositories.map((repo) => repo.repoName)).toEqual(
+      [...names].sort((left, right) =>
+        left.localeCompare(right, undefined, { sensitivity: 'base' }),
+      ),
+    );
+  });
+
   it('reports a short hash and detached state for a real detached HEAD', async () => {
     const root = await tempDirectory();
     await execGit(['init', '--initial-branch=main'], root);

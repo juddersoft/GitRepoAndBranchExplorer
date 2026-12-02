@@ -61,6 +61,13 @@ export function getRepoNodeKeyboardAction(
   return null;
 }
 
+export function buildLazyGroupChildren<T>(
+  open: boolean,
+  children: () => T[],
+): T[] {
+  return open ? children() : [];
+}
+
 /** Explicit ahead/behind indicator, ordered for VS Code or Visual Studio. */
 function trackingElement(summary: TrackingSummary, order: TrackingIndicatorOrder): HTMLElement {
   const indicators = {
@@ -377,23 +384,26 @@ export class BranchTree {
     const filtering = state.branchFilterText.trim() !== '';
     const isOpen = (key: string): boolean => filtering || state.expandedNodes.has(key);
 
-    const locals = filterBranches(snapshot.localBranches, state.branchFilterText);
-    const localItems =
-      locals.length > 0
-        ? this.renderBranchNodes(buildBranchFolderTree(locals, 'local'), 2, state, filtering)
-        : [this.placeholder(filtering ? 'No matching branches' : `${snapshot.currentBranch} (no commits yet)`, 2)];
-
-    const remoteNodes = snapshot.remoteGroups
-      .map((group) => this.renderRemote(group, state, filtering, isOpen))
-      .filter((node): node is HTMLLIElement => node !== null);
-
     return this.renderGroup({
       key: NODE_BRANCHES,
       label: 'Branches',
       iconName: null,
       depth: 1,
       open: isOpen(NODE_BRANCHES),
-      children: [...localItems, ...remoteNodes],
+      children: () => {
+        const locals = filterBranches(snapshot.localBranches, state.branchFilterText);
+        const localItems =
+          locals.length > 0
+            ? this.renderBranchNodes(buildBranchFolderTree(locals, 'local'), 2, state, filtering)
+            : [this.placeholder(
+                filtering ? 'No matching branches' : `${snapshot.currentBranch} (no commits yet)`,
+                2,
+              )];
+        const remoteNodes = snapshot.remoteGroups
+          .map((group) => this.renderRemote(group, state, filtering, isOpen))
+          .filter((node): node is HTMLLIElement => node !== null);
+        return [...localItems, ...remoteNodes];
+      },
     });
   }
 
@@ -469,7 +479,7 @@ export class BranchTree {
         iconName: null,
         depth: 1,
         open: filtering || state.expandedNodes.has(NODE_TAGS),
-        children: tags.map((tag) => this.renderTag(tag, state, 2)),
+        children: () => tags.map((tag) => this.renderTag(tag, state, 2)),
       }),
     ];
   }
@@ -494,7 +504,7 @@ export class BranchTree {
         iconName: 'stash',
         depth: 1,
         open: filter.length > 0 || state.expandedNodes.has(NODE_STASHES),
-        children: stashes.map((stash) => this.renderStash(stash, 2)),
+        children: () => stashes.map((stash) => this.renderStash(stash, 2)),
       }),
     ];
   }
@@ -561,7 +571,7 @@ export class BranchTree {
         iconName: 'worktree',
         depth: 1,
         open: filter.length > 0 || state.expandedNodes.has('worktrees'),
-        children: worktrees.map((worktree) => this.renderWorktree(worktree, 2)),
+        children: () => worktrees.map((worktree) => this.renderWorktree(worktree, 2)),
       }),
     ];
   }
@@ -632,12 +642,12 @@ export class BranchTree {
       ...(local ? { labelSuffix: '(local)' } : {}),
       depth: 2,
       open: isOpen(key),
-      children: this.renderBranchNodes(
-        buildBranchFolderTree(branches, `remote:${group.remoteName}`, `${group.remoteName}/`),
-        3,
-        state,
-        filtering,
-      ),
+      children: () => this.renderBranchNodes(
+          buildBranchFolderTree(branches, `remote:${group.remoteName}`, `${group.remoteName}/`),
+          3,
+          state,
+          filtering,
+        ),
     });
   }
 
@@ -649,7 +659,7 @@ export class BranchTree {
     labelSuffix?: string;
     depth: number;
     open: boolean;
-    children: HTMLLIElement[];
+    children: () => HTMLLIElement[];
   }): HTMLLIElement {
     const label = el('span', { className: 'tree-label', text: options.label, title: options.label });
     if (options.labelSuffix) {
@@ -680,7 +690,11 @@ export class BranchTree {
       [row],
     );
     if (options.open) {
-      item.append(el('ul', { className: 'tree', attrs: { role: 'group' } }, options.children));
+      item.append(el(
+        'ul',
+        { className: 'tree', attrs: { role: 'group' } },
+        buildLazyGroupChildren(options.open, options.children),
+      ));
     }
     return item;
   }

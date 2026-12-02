@@ -1022,7 +1022,10 @@ describe('RepoCoordinator', () => {
         message: 'work in progress',
         paths: ['src/foo.ts'],
       });
-      await vi.waitFor(() => expect(mocks.getRepoSnapshot).toHaveBeenCalledWith('/repo'));
+      await vi.waitFor(() => expect(mocks.getRepoSnapshot).toHaveBeenCalledWith(
+        '/repo',
+        { skipTopLevelResolve: true },
+      ));
       expect((coordinator as unknown as { operationInProgress: boolean }).operationInProgress).toBe(false);
     });
 
@@ -1169,7 +1172,7 @@ describe('RepoCoordinator', () => {
         message: 'other repo',
         paths: ['src/other.ts'],
       });
-      expect(listener).toHaveBeenCalledWith('/other');
+      expect(listener).toHaveBeenCalledWith('/other', { isInitialLoad: false });
       expect(mocks.getRepoSnapshot).not.toHaveBeenCalled();
       expect(coordinator.getActiveRepoRoot()).toBe('/repo');
     });
@@ -1259,7 +1262,10 @@ describe('RepoCoordinator', () => {
       payload: { repoRoot: '/other' },
     });
     await vi.waitFor(() => expect(coordinator.getActiveRepoRoot()).toBe('/other'));
-    expect(mocks.getRepoSnapshot).toHaveBeenLastCalledWith('/other');
+    expect(mocks.getRepoSnapshot).toHaveBeenLastCalledWith(
+      '/other',
+      { skipTopLevelResolve: true },
+    );
     expect(sidebar.ofType('syncState').at(-1)).toMatchObject({
       payload: { selectedBranchFullName: null, selectedBranchRef: null, pinnedBranchFullNames: [] },
     });
@@ -1363,7 +1369,7 @@ describe('RepoCoordinator', () => {
         payload: { commits: [commitNode(sha('b'))], hasMoreCommits: false },
       },
     ]));
-    expect(sidebar.ofType('commitsAppended')).toEqual(editor.ofType('commitsAppended'));
+    expect(sidebar.ofType('commitsAppended')).toEqual([]);
   });
 
   it('queues a smart remote branch dialog and sends it to a ready editor', async () => {
@@ -1818,7 +1824,10 @@ describe('RepoCoordinator', () => {
     const listener = vi.fn();
     const registration = coordinator.onDidRepositoryChange(listener);
     await openBoth();
-    await vi.waitFor(() => expect(listener).toHaveBeenCalledWith('/repo'));
+    await vi.waitFor(() => expect(listener).toHaveBeenCalledWith(
+      '/repo',
+      { isInitialLoad: true },
+    ));
 
     registration.dispose();
     await vi.waitFor(() => expect(coordinator.getActiveRepoRoot()).toBe('/repo'));
@@ -1855,6 +1864,72 @@ describe('RepoCoordinator', () => {
     }
     expect(sidebar.ofType('repoSnapshot')[0]).toEqual(editor.ofType('repoSnapshot')[0]);
     expect(host.onCurrentBranchChange).toHaveBeenCalledWith('main');
+  });
+
+  it('coalesces passive startup loads and queues one trailing invalidating reload', async () => {
+    let finishFirst: ((snapshot: RepoSnapshot) => void) | undefined;
+    mocks.getRepoSnapshot
+      .mockImplementationOnce(() => new Promise<RepoSnapshot>((resolve) => {
+        finishFirst = resolve;
+      }))
+      .mockResolvedValueOnce(MAIN_AND_FEATURE());
+
+    coordinator.attach(sidebar);
+    coordinator.handleMessage('sidebar', { type: 'webviewReady' });
+    await vi.waitFor(() => expect(mocks.getRepoSnapshot).toHaveBeenCalledTimes(1));
+    coordinator.attach(editor);
+    coordinator.handleMessage('editor', { type: 'webviewReady' });
+    coordinator.refresh();
+    expect(mocks.getRepoSnapshot).toHaveBeenCalledTimes(1);
+
+    coordinator.handleMessage('sidebar', { type: 'requestRefresh' });
+    coordinator.handleMessage('editor', { type: 'requestRefresh' });
+    expect(mocks.getRepoSnapshot).toHaveBeenCalledTimes(1);
+    finishFirst?.(MAIN_AND_FEATURE());
+
+    await vi.waitFor(() => expect(mocks.getRepoSnapshot).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(editor.ofType('repoSnapshot')).toHaveLength(1));
+  });
+
+  it('publishes integrations from snapshot remote metadata without extra remote Git calls', async () => {
+    mocks.getRepoSnapshot.mockResolvedValue({
+      ...MAIN_AND_FEATURE(),
+      remotes: ['origin'],
+      remoteGroups: [{
+        remoteName: 'origin',
+        url: 'git@github.com:example/project.git',
+        destinationKind: 'hosted',
+        providerName: 'GitHub',
+        branches: [],
+      }],
+    });
+
+    await openBoth();
+
+    expect(mocks.getRemoteUrl).not.toHaveBeenCalled();
+    expect(mocks.getGitHubRemoteUrl).not.toHaveBeenCalled();
+    expect(editor.ofType('integrationsInfo').at(-1)).toMatchObject({
+      payload: {
+        githubRemoteUrl: 'https://github.com/example/project',
+        remoteWebUrl: 'https://github.com/example/project',
+        remoteProvider: 'github',
+      },
+    });
+  });
+
+  it('keeps full commits for both snapshots because the sidebar consumes commit state', async () => {
+    const snapshot = MAIN_AND_FEATURE();
+    snapshot.commits = [commitNode(sha('a'))];
+    mocks.getRepoSnapshot.mockResolvedValue(snapshot);
+
+    await openBoth();
+
+    expect(sidebar.ofType('repoSnapshot').at(-1)).toMatchObject({
+      payload: { commits: snapshot.commits },
+    });
+    expect(editor.ofType('repoSnapshot').at(-1)).toMatchObject({
+      payload: { commits: snapshot.commits },
+    });
   });
 
   it('does not load or run Git commands in an untrusted workspace, then retries after trust', async () => {

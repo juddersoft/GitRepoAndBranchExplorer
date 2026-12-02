@@ -173,9 +173,23 @@ export async function discoverWorkspaceRepositories(
   gitRunner: RepoGitRunner = execGit,
 ): Promise<WorkspaceRepoInfo[]> {
   const candidates = await collectRepositoryCandidates(workspaceFolderPaths, configuredWorkspaceRoot);
+  const repositories: Array<WorkspaceRepoInfo | null> = new Array(candidates.length);
+  let nextCandidate = 0;
+  const inspectNext = async (): Promise<void> => {
+    while (nextCandidate < candidates.length) {
+      const index = nextCandidate++;
+      repositories[index] = await inspectRepository(candidates[index]!, gitRunner);
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(4, candidates.length) },
+      () => inspectNext(),
+    ),
+  );
+
   const byCommonDir = new Map<string, WorkspaceRepoInfo>();
-  for (const candidate of candidates) {
-    const repository = await inspectRepository(candidate, gitRunner);
+  for (const repository of repositories) {
     if (!repository) {
       continue;
     }

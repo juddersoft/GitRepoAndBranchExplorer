@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   clampColumnWidth,
   computeTableMinWidth,
@@ -7,11 +7,24 @@ import {
   sanitizeStoredColumnWidths,
 } from '../src/webview/ui/columnResize';
 import { computeCheckedOutPillLayout, MIN_READABLE_PILL_SCALE } from '../src/webview/ui/pillLayout';
-import { getRepoNodeKeyboardAction, getTrackingOrderSequence } from '../src/webview/ui/BranchTree';
+import {
+  buildLazyGroupChildren,
+  getRepoNodeKeyboardAction,
+  getTrackingOrderSequence,
+} from '../src/webview/ui/BranchTree';
 import { reconcileActiveRepoExpansion } from '../src/webview/ui/state';
 import { formatLineHistoryRange } from '../src/webview/ui/HistoryPane';
 
 describe('tracking indicator order', () => {
+  it('does not build collapsed group children until the group opens', () => {
+    const build = vi.fn(() => [{ id: 'child' }]);
+
+    expect(buildLazyGroupChildren(false, build)).toEqual([]);
+    expect(build).not.toHaveBeenCalled();
+    expect(buildLazyGroupChildren(true, build)).toEqual([{ id: 'child' }]);
+    expect(build).toHaveBeenCalledTimes(1);
+  });
+
   it('formats single and multi-line history ranges', () => {
     expect(formatLineHistoryRange(22, 22)).toBe('Line 22');
     expect(formatLineHistoryRange(22, 29)).toBe('Lines 22\u201329');

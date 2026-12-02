@@ -215,6 +215,10 @@ interface RepositoryLoadOptions {
   readonly additionalWorkspaceFolders?: readonly string[];
 }
 
+export interface RepositoryChangeEvent {
+  readonly isInitialLoad: boolean;
+}
+
 const EMPTY_SELECTION: SyncStatePayload = { selectedBranchFullName: null, selectedBranchRef: null, pinnedBranchFullNames: [] };
 const MAX_REVEAL_SEARCH_PAGES = 10;
 
@@ -227,11 +231,17 @@ export class RepoCoordinator implements vscode.Disposable {
   private readonly surfaces = new Map<SurfaceId, WebviewSurface>();
   private readonly readySurfaces = new Set<SurfaceId>();
   private readonly disposables: vscode.Disposable[] = [];
-  private readonly repositoryChangeListeners = new Set<(repoRoot: string | null) => void>();
+  private readonly repositoryChangeListeners = new Set<(
+    repoRoot: string | null,
+    event: RepositoryChangeEvent,
+  ) => void>();
   private readonly gitService: GitService;
   private readonly githubService: GitHubService;
   private readonly cloneDiscoveryService: CloneDiscoveryService;
   private loadSequence = 0;
+  private inFlightLoadPromise: Promise<void> | null = null;
+  private queuedReload = false;
+  private queuedReloadOptions: RepositoryLoadOptions = {};
   private disposed = false;
   private lastSnapshot: RepoSnapshot | null = null;
   private lastError: RepoErrorPayload | null = null;
@@ -322,7 +332,9 @@ export class RepoCoordinator implements vscode.Disposable {
     void this.loadRepository();
   }
 
-  public onDidRepositoryChange(listener: (repoRoot: string | null) => void): vscode.Disposable {
+  public onDidRepositoryChange(
+    listener: (repoRoot: string | null, event: RepositoryChangeEvent) => void,
+  ): vscode.Disposable {
     this.repositoryChangeListeners.add(listener);
     return new vscode.Disposable(() => this.repositoryChangeListeners.delete(listener));
   }
@@ -413,7 +425,7 @@ export class RepoCoordinator implements vscode.Disposable {
         }
         break;
       case 'requestRefresh':
-        void this.loadRepository();
+        void this.loadRepository({}, true);
         break;
       case 'cloneRepository':
         void this.cloneRepository();
@@ -426,7 +438,7 @@ export class RepoCoordinator implements vscode.Disposable {
           const snapshot = this.lastSnapshot;
           void vscode.window.showWarningMessage(`Could not load older commits: ${describeError(err)}`);
           if (snapshot) {
-            this.broadcast({
+            this.surfaces.get('editor')?.post({
               type: 'commitsAppended',
               payload: { commits: [], hasMoreCommits: snapshot.hasMoreCommits },
             });
@@ -833,7 +845,7 @@ export class RepoCoordinator implements vscode.Disposable {
         canonicalizeRepoPath(this.lastSnapshot.repoRoot) !== canonicalizeRepoPath(repoRoot)
       ) {
         this.selectedRepoRoot = repoRoot;
-        await this.loadRepository();
+        await this.loadRepository({}, true);
       }
       this.allowDiffForRepo(repoRoot);
     }
@@ -1278,9 +1290,9 @@ export class RepoCoordinator implements vscode.Disposable {
           (repoRoot) => normalizeRepoRootPath(repoRoot) === normalizeRepoRootPath(targetRepoRoot),
         )
       ) {
-        await this.loadRepository();
+        await this.loadRepository({}, true);
       } else {
-        this.notifyRepositoryChange(targetRepoRoot);
+        this.notifyRepositoryChange(targetRepoRoot, false);
       }
     }
   }
@@ -1694,7 +1706,7 @@ export class RepoCoordinator implements vscode.Disposable {
     switch (action.action) {
       case 'stay':
         this.selectedRepoRoot = clonedPath;
-        await this.loadRepository();
+        await this.loadRepository({}, true);
         void vscode.window.showInformationMessage(`Opened ${path.basename(clonedPath)} in Git Repo & Branch Explorer.`);
         break;
       case 'add': {
@@ -1708,7 +1720,7 @@ export class RepoCoordinator implements vscode.Disposable {
           return;
         }
         this.selectedRepoRoot = clonedPath;
-        await this.loadRepository({ additionalWorkspaceFolders: [clonedPath] });
+        await this.loadRepository({ additionalWorkspaceFolders: [clonedPath] }, true);
         break;
       }
       case 'newWindow':
@@ -1795,7 +1807,7 @@ export class RepoCoordinator implements vscode.Disposable {
 
   private refreshIfAttached(): void {
     if (this.surfaces.size > 0) {
-      void this.loadRepository();
+      void this.loadRepository({}, true);
     }
   }
 
@@ -1808,7 +1820,7 @@ export class RepoCoordinator implements vscode.Disposable {
     void this.loadRepository({
       preferredWorkspaceFolders: addedRoots,
       additionalWorkspaceFolders: addedRoots,
-    });
+    }, true);
   }
 
   /** No view is showing the repository any more: stop watching it and forget the transient state. */
@@ -1829,7 +1841,7 @@ export class RepoCoordinator implements vscode.Disposable {
     this.gitDiffProvider?.clearAllowedRepoRoots();
     this.disposeGitWatcher();
     this.broadcast({ type: 'workspaceRepos', payload: { repos: [], activeRepoRoot: null } });
-    this.notifyRepositoryChange(null);
+    this.notifyRepositoryChange(null, false);
   }
 
   private handleSelectRepository(requestedRoot: string): void {
@@ -1859,7 +1871,7 @@ export class RepoCoordinator implements vscode.Disposable {
     this.pendingRefComparison = null;
     this.broadcast({ type: 'clearRefComparison' });
     this.selectedRepoRoot = repository.repoRoot;
-    void this.loadRepository();
+    void this.loadRepository({}, true);
   }
 
   private handleRemoveRepoFromWorkspace(requestedRoot: string | undefined): void {
@@ -1917,7 +1929,7 @@ export class RepoCoordinator implements vscode.Disposable {
     } finally {
       this.operationInProgress = false;
       this.postActionStatus(false);
-      await this.loadRepository();
+      await this.loadRepository({}, true);
     }
   }
 
@@ -4556,25 +4568,46 @@ export class RepoCoordinator implements vscode.Disposable {
     let remoteProvider: ExternalIntegrationsInfo['remoteProvider'] = null;
     let remoteProviderName: string | null = null;
     if (repoRoot) {
-      try {
-        const rawUrl = await this.gitService.getRemoteUrl(repoRoot);
-        const parsed = rawUrl === null ? null : parseRemoteHostInfo(rawUrl);
-        if (parsed) {
-          remoteWebUrl = parsed.webBaseUrl;
-          remoteProvider = parsed.provider;
-          remoteProviderName = parsed.displayName;
+      const snapshot = this.lastSnapshot;
+      const remoteUrls = snapshot?.remoteGroups
+        .filter((group) => group.url !== undefined)
+        .sort((left, right) => Number(right.remoteName === 'origin') - Number(left.remoteName === 'origin'));
+      let parsedRemote: ParsedRemoteHost | null | undefined = remoteUrls
+        ?.map((group) => group.url === undefined ? null : parseRemoteHostInfo(group.url))
+        .find((parsed) => parsed !== null);
+      if (parsedRemote) {
+        remoteWebUrl = parsedRemote.webBaseUrl;
+        remoteProvider = parsedRemote.provider;
+        remoteProviderName = parsedRemote.displayName;
+        if (parsedRemote.provider === 'github') {
+          githubRemoteUrl = parsedRemote.webBaseUrl;
+        } else {
+          githubRemoteUrl = remoteUrls
+            ?.map((group) => group.url === undefined ? null : parseRemoteHostInfo(group.url))
+            .find((parsed) => parsed?.provider === 'github')?.webBaseUrl ?? null;
         }
-        if (parsed?.provider === 'github') {
-          githubRemoteUrl = parsed.webBaseUrl;
-        }
-      } catch {
-        // Continue with the legacy GitHub lookup below.
       }
-      try {
-        const legacyGithubUrl = await this.gitService.getGitHubRemoteUrl(repoRoot);
-        githubRemoteUrl = legacyGithubUrl ?? githubRemoteUrl;
-      } catch {
-        // Keep a GitHub result from the multi-provider resolver when available.
+      if (remoteUrls === undefined || remoteUrls.length === 0) {
+        try {
+          const rawUrl = await this.gitService.getRemoteUrl(repoRoot);
+          parsedRemote = rawUrl === null ? null : parseRemoteHostInfo(rawUrl);
+          if (parsedRemote) {
+            remoteWebUrl = parsedRemote.webBaseUrl;
+            remoteProvider = parsedRemote.provider;
+            remoteProviderName = parsedRemote.displayName;
+            if (parsedRemote.provider === 'github') {
+              githubRemoteUrl = parsedRemote.webBaseUrl;
+            }
+          }
+        } catch {
+          // Continue with the legacy GitHub lookup below.
+        }
+        try {
+          const legacyGithubUrl = await this.gitService.getGitHubRemoteUrl(repoRoot);
+          githubRemoteUrl = legacyGithubUrl ?? githubRemoteUrl;
+        } catch {
+          // Keep a GitHub result from the multi-provider resolver when available.
+        }
       }
     }
     if (
@@ -4602,10 +4635,87 @@ export class RepoCoordinator implements vscode.Disposable {
     vscode.window.setStatusBarMessage(`Copied commit ${hash.slice(0, 8)} to the clipboard.`, 3000);
   }
 
-  private async loadRepository(options: RepositoryLoadOptions = {}): Promise<void> {
+  private loadRepository(
+    options: RepositoryLoadOptions = {},
+    invalidating = false,
+  ): Promise<void> {
     if (this.disposed) {
-      return;
+      return Promise.resolve();
     }
+    if (this.inFlightLoadPromise !== null) {
+      if (invalidating) {
+        this.queuedReload = true;
+        this.queuedReloadOptions = this.mergeRepositoryLoadOptions(
+          this.queuedReloadOptions,
+          options,
+        );
+        this.loadSequence++;
+      }
+      return this.inFlightLoadPromise;
+    }
+
+    const promise = this.runRepositoryLoadLoop(options, invalidating);
+    this.inFlightLoadPromise = promise;
+    return promise;
+  }
+
+  private async runRepositoryLoadLoop(
+    initialOptions: RepositoryLoadOptions,
+    initialInvalidating: boolean,
+  ): Promise<void> {
+    let options = initialOptions;
+    let invalidating = initialInvalidating;
+    try {
+      while (!this.disposed) {
+        await this.performRepositoryLoad(options, invalidating);
+        if (!this.queuedReload || this.disposed) {
+          break;
+        }
+        options = this.queuedReloadOptions;
+        this.queuedReload = false;
+        this.queuedReloadOptions = {};
+        invalidating = true;
+      }
+    } finally {
+      this.queuedReload = false;
+      this.queuedReloadOptions = {};
+      this.inFlightLoadPromise = null;
+    }
+  }
+
+  private mergeRepositoryLoadOptions(
+    current: RepositoryLoadOptions,
+    next: RepositoryLoadOptions,
+  ): RepositoryLoadOptions {
+    const mergeFolders = (
+      left: readonly string[] | undefined,
+      right: readonly string[] | undefined,
+    ): readonly string[] | undefined => {
+      const merged = [...(left ?? []), ...(right ?? [])].filter(
+        (folder, index, folders) =>
+          folders.findIndex(
+            (candidate) => canonicalizeRepoPath(candidate) === canonicalizeRepoPath(folder),
+          ) === index,
+      );
+      return merged.length === 0 ? undefined : merged;
+    };
+    return {
+      preferredWorkspaceFolders: mergeFolders(
+        current.preferredWorkspaceFolders,
+        next.preferredWorkspaceFolders,
+      ),
+      additionalWorkspaceFolders: mergeFolders(
+        current.additionalWorkspaceFolders,
+        next.additionalWorkspaceFolders,
+      ),
+    };
+  }
+
+  private async performRepositoryLoad(
+    options: RepositoryLoadOptions,
+    invalidating: boolean,
+  ): Promise<void> {
+    const isInitialLoad = this.lastSnapshot === null && !invalidating;
     const sequence = ++this.loadSequence;
     const initState = this.getInitState();
     this.broadcast({ type: 'initState', payload: initState });
@@ -4634,7 +4744,7 @@ export class RepoCoordinator implements vscode.Disposable {
         type: 'repoError',
         payload: this.lastError,
       });
-      this.notifyRepositoryChange(null);
+      this.notifyRepositoryChange(null, isInitialLoad);
       return;
     }
     if (sequence !== this.loadSequence || this.disposed) {
@@ -4670,12 +4780,14 @@ export class RepoCoordinator implements vscode.Disposable {
         type: 'repoError',
         payload: this.lastError,
       });
-      this.notifyRepositoryChange(null);
+      this.notifyRepositoryChange(null, false);
       return;
     }
 
     try {
-      const rawSnapshot = await this.gitService.getRepoSnapshot(activeRepoRoot);
+      const rawSnapshot = await this.gitService.getRepoSnapshot(activeRepoRoot, {
+        skipTopLevelResolve: true,
+      });
       // Drop results superseded by a newer refresh or disposed by extension shutdown.
       if (sequence !== this.loadSequence || this.disposed) {
         return;
@@ -4713,7 +4825,7 @@ export class RepoCoordinator implements vscode.Disposable {
       if (sequence !== this.loadSequence || this.disposed) {
         return;
       }
-      this.notifyRepositoryChange(snapshot.repoRoot);
+      this.notifyRepositoryChange(snapshot.repoRoot, isInitialLoad);
     } catch (err) {
       if (sequence !== this.loadSequence || this.disposed) {
         return;
@@ -4728,7 +4840,7 @@ export class RepoCoordinator implements vscode.Disposable {
       this.host.onCurrentBranchChange(null);
       this.broadcast({ type: 'workspaceRepos', payload: { repos: this.discoveredRepos, activeRepoRoot: null } });
       this.broadcast({ type: 'repoError', payload: this.lastError });
-      this.notifyRepositoryChange(null);
+      this.notifyRepositoryChange(null, false);
     }
   }
 
@@ -4789,7 +4901,7 @@ export class RepoCoordinator implements vscode.Disposable {
       this.watchDebounceTimer = undefined;
       // A panel-initiated operation refreshes itself when it finishes.
       if (!this.disposed && !this.operationInProgress) {
-        void this.loadRepository();
+        void this.loadRepository({}, true);
       }
     }, GIT_WATCH_DEBOUNCE_MS);
   }
@@ -4828,7 +4940,7 @@ export class RepoCoordinator implements vscode.Disposable {
       type: 'repoError',
       payload: this.lastError,
     });
-    this.notifyRepositoryChange(null);
+    this.notifyRepositoryChange(null, false);
   }
 
   private async loadNextCommitPage(): Promise<boolean> {
@@ -4859,7 +4971,7 @@ export class RepoCoordinator implements vscode.Disposable {
       });
       snapshot.commits.push(...appended);
       snapshot.hasMoreCommits = page.hasMoreCommits;
-      this.broadcast({
+      this.surfaces.get('editor')?.post({
         type: 'commitsAppended',
         payload: { commits: appended, hasMoreCommits: snapshot.hasMoreCommits },
       });
@@ -4964,9 +5076,10 @@ export class RepoCoordinator implements vscode.Disposable {
     }
   }
 
-  private notifyRepositoryChange(repoRoot: string | null): void {
+  private notifyRepositoryChange(repoRoot: string | null, isInitialLoad: boolean): void {
+    const event = { isInitialLoad };
     for (const listener of this.repositoryChangeListeners) {
-      listener(repoRoot);
+      listener(repoRoot, event);
     }
   }
 

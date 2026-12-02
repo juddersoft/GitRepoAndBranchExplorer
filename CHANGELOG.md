@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Open Local Folder in Explorer:** Repository, local branch, and worktree context menus can now open their exact known local folder directly in the operating system file manager, with Workspace Trust and canonical-path authorization.
 - **Default GitHub Enterprise Clone Host:** Added `gitRepoAndBranchExplorer.clone.defaultGitHubEnterpriseUrl`, with automatic fallback to VS Code's `github-enterprise.uri` setting and a correction prompt for invalid extension defaults. Newly entered valid URLs can be saved as the default for future clones.
 
+### Improved
+- Coalesced duplicate startup and mutation refreshes, parallelized repository inspection and snapshot Git reads, reused snapshot remote metadata, and deferred collapsed branch-tree DOM construction for faster large-repository startup.
+
 ## [1.9.0] - 2026-11-28
 
 ### Added

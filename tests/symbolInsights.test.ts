@@ -452,7 +452,7 @@ describe('VS Code symbol adapter and cache-only CodeLens', () => {
 });
 
 describe('BlameController symbol toggle isolation and bounded cache', () => {
-  function makeController() {
+  function makeController(withActiveEditor = true) {
     const document = {
       uri: { scheme: 'file', fsPath: '/repo/src/file.ts', toString: () => 'file:/repo/src/file.ts' },
       version: 1,
@@ -465,8 +465,8 @@ describe('BlameController symbol toggle isolation and bounded cache', () => {
       selection: { active: { line: 0 } },
       setDecorations: vi.fn(),
     };
-    vscodeMocks.setActiveEditor(editor);
-    vscodeMocks.setVisibleEditors([editor]);
+    vscodeMocks.setActiveEditor(withActiveEditor ? editor : undefined);
+    vscodeMocks.setVisibleEditors(withActiveEditor ? [editor] : []);
     const getFileBlame = vi.fn(async () => lineMap([
       [1, { hash: SHA1, author: 'Ada', authorTime: 1700000000 }],
       [2, { hash: SHA1, author: 'Ada', authorTime: 1700000000 }],
@@ -475,11 +475,25 @@ describe('BlameController symbol toggle isolation and bounded cache', () => {
       [1, { hash: SHA1, author: 'Ada', authorTime: 1700000000 }],
       [2, { hash: SHA1, author: 'Ada', authorTime: 1700000000 }],
     ]));
-    const blameService = { getFileBlame, getCachedFileBlame, invalidateFile: vi.fn(), clearCache: vi.fn() };
+    const blameService = {
+      getFileBlame,
+      getCachedFileBlame,
+      invalidateFile: vi.fn(),
+      invalidateRepo: vi.fn(),
+      clearCache: vi.fn(),
+    };
+    let repositoryListener:
+      | ((repoRoot: string | null, event: { isInitialLoad: boolean }) => void)
+      | undefined;
     const coordinator = {
       getRepoRootForFile: vi.fn(() => '/repo'),
       getGithubRemoteUrlForRepo: vi.fn(async () => undefined),
-      onDidRepositoryChange: vi.fn(() => vscodeMocks.disposable),
+      onDidRepositoryChange: vi.fn((
+        listener: (repoRoot: string | null, event: { isInitialLoad: boolean }) => void,
+      ) => {
+        repositoryListener = listener;
+        return vscodeMocks.disposable;
+      }),
       refresh: vi.fn(),
     };
     const controller = new BlameController({
@@ -487,7 +501,18 @@ describe('BlameController symbol toggle isolation and bounded cache', () => {
       coordinator: coordinator as never,
       extensionUri: { fsPath: '/repo' } as never,
     });
-    return { controller, document, editor, getFileBlame, getCachedFileBlame, blameService, coordinator };
+    return {
+      controller,
+      document,
+      editor,
+      getFileBlame,
+      getCachedFileBlame,
+      blameService,
+      coordinator,
+      fireRepositoryChange(repoRoot: string | null, isInitialLoad: boolean): void {
+        repositoryListener?.(repoRoot, { isInitialLoad });
+      },
+    };
   }
 
   beforeEach(() => {
@@ -501,6 +526,16 @@ describe('BlameController symbol toggle isolation and bounded cache', () => {
   });
   afterEach(() => {
     vscodeMocks.closeListeners.length = 0;
+  });
+
+  it('does not invalidate blame on the initial repository load, but invalidates later changes', () => {
+    const { blameService, fireRepositoryChange } = makeController(false);
+
+    fireRepositoryChange('/repo', true);
+    expect(blameService.invalidateRepo).not.toHaveBeenCalled();
+
+    fireRepositoryChange('/repo', false);
+    expect(blameService.invalidateRepo).toHaveBeenCalledWith('/repo');
   });
 
   it('master toggle suppresses hover symbols, declaration decorations and status tooltip', async () => {

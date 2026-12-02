@@ -250,7 +250,7 @@ export class BlameController implements vscode.Disposable {
         void this.refreshAnnotatedEditors();
         this.codeLensProvider.refresh();
       }),
-      this.coordinator.onDidRepositoryChange((repoRoot) => {
+      this.coordinator.onDidRepositoryChange((repoRoot, event) => {
         if (repoRoot === null) {
           this.blameService.clearCache();
           if (!this.reloadingAfterRepositoryRelease) {
@@ -259,7 +259,9 @@ export class BlameController implements vscode.Disposable {
           }
         } else {
           this.reloadingAfterRepositoryRelease = false;
-          this.blameService.invalidateRepo(repoRoot);
+          if (!event.isInitialLoad) {
+            this.blameService.invalidateRepo(repoRoot);
+          }
         }
         void this.refreshActiveEditor();
         void this.refreshAnnotatedEditors();

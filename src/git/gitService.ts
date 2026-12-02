@@ -647,16 +647,23 @@ export class GitService {
     return targetPath;
   }
 
-  public async getRepoSnapshot(workspaceFolderPath: string): Promise<RepoSnapshot> {
-    const topLevel = await this.runGit(['rev-parse', '--show-toplevel'], workspaceFolderPath);
-    const repoRoot = path.normalize(topLevel.trim());
+  public async getRepoSnapshot(
+    workspaceFolderPath: string,
+    options: { skipTopLevelResolve?: boolean } = {},
+  ): Promise<RepoSnapshot> {
+    const repoRoot = options.skipTopLevelResolve
+      ? path.normalize(workspaceFolderPath)
+      : path.normalize(
+          (await this.runGit(['rev-parse', '--show-toplevel'], workspaceFolderPath)).trim(),
+        );
 
-    const [refOutput, head, remoteOutput, worktreesResult, stashes] = await Promise.all([
+    const [refOutput, head, remoteOutput, worktreesResult, stashes, page] = await Promise.all([
       this.runGit(['for-each-ref', `--format=${FOR_EACH_REF_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'], repoRoot),
       this.resolveHead(repoRoot),
       this.runGit(['remote', '-v'], repoRoot),
       this.listWorktrees(repoRoot).catch(() => null),
       this.listStashes(repoRoot),
+      this.readLog(repoRoot),
     ]);
     const refs = parseForEachRefOutput(refOutput);
     const worktrees = worktreesResult === null
@@ -699,7 +706,10 @@ export class GitService {
         ...(destination.providerName === undefined ? {} : { providerName: destination.providerName }),
       };
     });
-    const page = await this.readLog(repoRoot, MAX_LOG_COMMITS, 0, buildRefMap(refs, head.hash));
+    const refMap = buildRefMap(refs, head.hash);
+    for (const commit of page.commits) {
+      commit.refs = [...(refMap.get(commit.hash) ?? [])];
+    }
 
     const isDetachedHead = head.branch === null;
     const currentBranch = head.branch ?? (head.hash ? `HEAD (${head.hash.slice(0, 8)})` : 'HEAD');
