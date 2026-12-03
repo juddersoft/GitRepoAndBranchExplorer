@@ -63,6 +63,10 @@ const ICONS = {
     { tag: 'path', d: 'M8 1.5v7M5 5.5l3 3 3-3' },
     { tag: 'path', d: 'M2 9.5v4h12v-4M4.5 11.5h7' },
   ],
+  initRepo: [
+    { tag: 'path', d: 'M2 9.5v4h10.5v-4M4.5 11.5h6' },
+    { tag: 'path', d: 'M5 2.5h6v5.5H5zM8 4v2.5M6.75 5.25h2.5' },
+  ],
   pull: [{ tag: 'path', d: 'M8 2v10M4 8l4 4 4-4M3 14h10' }],
   push: [{ tag: 'path', d: 'M8 14V4M4 8l4-4 4 4M3 2h10' }],
   settings: [

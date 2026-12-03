@@ -2,7 +2,7 @@
   "name": "git-repo-and-branch-explorer",
   "displayName": "Git Repo & Branch Explorer",
   "description": "Visual Studio-style Git Repository explorer: branch/remote/tag tree in the Activity Bar, multi-lane SVG commit graph and history timeline in the editor, file diff inspection, and GitHub/Git Graph integration.",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "publisher": "juddersoft",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -77,6 +77,10 @@
       {
         "command": "gitRepoAndBranchExplorer.cloneRepository",
         "title": "Git Repo & Branch Explorer: Clone Repository…"
+      },
+      {
+        "command": "gitRepoAndBranchExplorer.initRepository",
+        "title": "Git Repo & Branch Explorer: Initialize Repository…"
       },
       {
         "command": "gitRepoAndBranchExplorer.stashFile",

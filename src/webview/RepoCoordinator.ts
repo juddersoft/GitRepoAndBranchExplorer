@@ -430,6 +430,9 @@ export class RepoCoordinator implements vscode.Disposable {
       case 'cloneRepository':
         void this.cloneRepository();
         break;
+      case 'initRepository':
+        void this.initRepository();
+        break;
       case 'selectRepository':
         this.handleSelectRepository(message.payload.repoRoot);
         break;
@@ -647,6 +650,159 @@ export class RepoCoordinator implements vscode.Disposable {
       this.postActionStatus(false);
     }
     await this.offerPostCloneActions(clonedPath);
+  }
+
+  public async initRepository(): Promise<void> {
+    if (!this.ensureTrustedWorkspace()) {
+      return;
+    }
+    if (this.operationInProgress) {
+      void vscode.window.showInformationMessage('Another Git operation is already running.');
+      return;
+    }
+    const configuredRoot = vscode.workspace
+      .getConfiguration('gitRepoAndBranchExplorer')
+      .get<string>('workspaceRoot', '')
+      .trim();
+    const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
+    const nonGitFolders = workspaceFolders.filter((folder) => {
+      const folderRoot = canonicalizeRepoPath(folder.uri.fsPath);
+      return (
+        !fs.existsSync(path.join(folder.uri.fsPath, '.git')) &&
+        !this.discoveredRepos.some(
+          (repo) => canonicalizeRepoPath(repo.repoRoot) === folderRoot,
+        )
+      );
+    });
+
+    let targetDir: string | undefined;
+    if (nonGitFolders.length > 0) {
+      const chooseAnother = {
+        label: 'Choose Another Folder on Disk…',
+        action: 'choose' as const,
+      };
+      const selection = await vscode.window.showQuickPick(
+        [
+          ...nonGitFolders.map((folder) => ({
+            label: folder.name,
+            description: folder.uri.fsPath,
+            action: 'folder' as const,
+            targetDir: folder.uri.fsPath,
+          })),
+          chooseAnother,
+        ],
+        {
+          title: 'Initialize Git Repository',
+          placeHolder: 'Choose a folder to initialize as a new Git repository',
+          ignoreFocusOut: true,
+        },
+      );
+      if (!selection) {
+        return;
+      }
+      if (selection.action === 'folder') {
+        targetDir = selection.targetDir;
+      }
+    }
+
+    if (targetDir === undefined) {
+      const [folder] = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        title: 'Select Folder to Initialize as a Git Repository',
+        openLabel: 'Initialize Repository Here',
+      }) ?? [];
+      if (!folder) {
+        return;
+      }
+      targetDir = folder.fsPath;
+    }
+
+    const existingRepo = this.discoveredRepos.find(
+      (repo) => canonicalizeRepoPath(repo.repoRoot) === canonicalizeRepoPath(targetDir),
+    );
+    if (fs.existsSync(path.join(targetDir, '.git'))) {
+      if (existingRepo) {
+        const openExisting = await vscode.window.showQuickPick(
+          [
+            { label: 'Open in Git Repo & Branch Explorer', action: 'open' as const },
+            { label: 'Cancel', action: 'cancel' as const },
+          ],
+          {
+            title: 'This folder is already a Git repository.',
+            placeHolder: targetDir,
+            ignoreFocusOut: true,
+          },
+        );
+        if (openExisting?.action === 'open') {
+          this.selectedRepoRoot = existingRepo.repoRoot;
+          await this.loadRepository({}, true);
+        }
+      } else {
+        void vscode.window.showInformationMessage('This folder is already a Git repository.');
+      }
+      return;
+    }
+
+    let parentRepo: string | null;
+    try {
+      parentRepo = await this.gitService.findEnclosingRepoRoot(targetDir);
+    } catch (err) {
+      void vscode.window.showErrorMessage(`Could not inspect the selected folder: ${describeError(err)}`);
+      return;
+    }
+    if (parentRepo !== null) {
+      const nestedChoice = await vscode.window.showQuickPick(
+        [
+          { label: 'Create Nested Repository Here', action: 'create' as const },
+          { label: 'Cancel', action: 'cancel' as const },
+        ],
+        {
+          title: 'Folder Is Inside an Existing Git Repository',
+          placeHolder: `Parent repository: ${parentRepo}`,
+          ignoreFocusOut: true,
+        },
+      );
+      if (nestedChoice?.action !== 'create') {
+        return;
+      }
+    }
+
+    let initializedPath: string;
+    try {
+      this.operationInProgress = true;
+      initializedPath = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `Initializing Git repository in ${path.basename(targetDir)}…`,
+        },
+        () => this.gitService.initRepository(targetDir),
+      );
+    } catch (err) {
+      void vscode.window.showErrorMessage(`Could not initialize repository: ${describeError(err)}`);
+      return;
+    } finally {
+      this.operationInProgress = false;
+    }
+
+    const containingRoots = [
+      ...workspaceFolders.map((folder) => folder.uri.fsPath),
+      ...(configuredRoot.length > 0 ? [configuredRoot] : []),
+    ];
+    const insideOpenWorkspace = containingRoots.some((root) => this.isPathInsideRepo(
+      canonicalizeRepoPath(root),
+      canonicalizeRepoPath(initializedPath),
+    ));
+    if (insideOpenWorkspace) {
+      this.selectedRepoRoot = initializedPath;
+      await this.loadRepository({}, true);
+      void vscode.window.showInformationMessage(
+        `Initialized Git repository in ${path.basename(initializedPath)}`,
+      );
+      return;
+    }
+    await this.offerPostCloneActions(initializedPath, 'Repository Initialized');
   }
 
     public async viewFileHistoryByUri(uri?: vscode.Uri): Promise<void> {
@@ -1672,7 +1828,10 @@ export class RepoCoordinator implements vscode.Disposable {
     return undefined;
   }
 
-  private async offerPostCloneActions(clonedPath: string): Promise<void> {
+  private async offerPostCloneActions(
+    clonedPath: string,
+    title = 'Repository Cloned',
+  ): Promise<void> {
     const configuredRoot = vscode.workspace
       .getConfiguration('gitRepoAndBranchExplorer')
       .get<string>('workspaceRoot', '')
@@ -1698,7 +1857,7 @@ export class RepoCoordinator implements vscode.Disposable {
         { label: 'Open in New Window', detail: clonedPath, action: 'newWindow' as const },
         { label: 'Open in Current Window', detail: clonedPath, action: 'currentWindow' as const },
       ],
-      { title: 'Repository Cloned', ignoreFocusOut: true },
+      { title, ignoreFocusOut: true },
     );
     if (!action) {
       return;
@@ -1946,8 +2105,9 @@ export class RepoCoordinator implements vscode.Disposable {
       void vscode.window.showWarningMessage(`Cannot check out branch: ${describeError(err)}`);
       return;
     }
-    const branch = this.lastSnapshot?.localBranches.find((b) => b.name === ref);
-    if (!branch) {
+    const snapshot = this.lastSnapshot;
+    const branch = snapshot?.localBranches.find((b) => b.name === ref);
+    if (!snapshot || !branch) {
       void vscode.window.showWarningMessage(`"${ref}" is not a local branch in this repository.`);
       return;
     }
@@ -1960,7 +2120,45 @@ export class RepoCoordinator implements vscode.Disposable {
       );
       return;
     }
-    await this.runGitOperation(`Checking out ${ref}`, (root) => this.gitService.checkoutBranch(root, ref));
+    if (!this.ensureTrustedWorkspace()) {
+      return;
+    }
+    let dirtyAction: DirtyWorktreeAction = 'bring';
+    try {
+      if (await this.gitService.hasWorkingTreeChanges(snapshot.repoRoot)) {
+        dirtyAction = await this.promptDirtyWorktreeAction({
+          title: 'Uncommitted Changes Detected',
+          placeHolder: `Choose what to do with your uncommitted changes before switching to "${ref}"`,
+          bringLabel: 'Bring Changes to Target Branch',
+          bringDetail: 'Keep uncommitted files in your working tree on the target branch',
+        });
+      }
+    } catch (err) {
+      void vscode.window.showErrorMessage(`Could not inspect the working tree: ${describeError(err)}`);
+      return;
+    }
+    if (dirtyAction === 'cancel') {
+      return;
+    }
+    if (dirtyAction === 'leaveInWorktree') {
+      await this.openCreateWorktreeDialog(snapshot, {
+        initialBranchName: ref,
+        initialCreateBranch: false,
+        branchLocked: true,
+      });
+      return;
+    }
+    if (dirtyAction === 'discard' && !(await this.confirmDiscardWorkingTreeChanges())) {
+      return;
+    }
+    await this.runGitOperation(`Checking out ${ref}`, async (root) => {
+      if (dirtyAction === 'stash') {
+        await this.gitService.stashChanges(root, `Auto-stash before switching to ${ref}`);
+      } else if (dirtyAction === 'discard') {
+        await this.gitService.discardWorkingTreeChanges(root);
+      }
+      await this.gitService.checkoutBranch(root, ref);
+    });
   }
 
   private async handleGitAction(action: GitAction, target?: string): Promise<void> {
@@ -3553,9 +3751,43 @@ export class RepoCoordinator implements vscode.Disposable {
       return;
     }
     const localName = validateGitRef(input);
-    await this.runGitOperation(`Checking out ${target.name} as ${localName}`, (root) =>
-      this.gitService.checkoutRemoteBranch(root, target.name, localName),
-    );
+    let dirtyAction: DirtyWorktreeAction = 'bring';
+    try {
+      if (await this.gitService.hasWorkingTreeChanges(snapshot.repoRoot)) {
+        dirtyAction = await this.promptDirtyWorktreeAction({
+          title: 'Uncommitted Changes Detected',
+          placeHolder: `Choose what to do with your uncommitted changes before switching to "${localName}"`,
+          bringLabel: 'Bring Changes to New Tracking Branch',
+          bringDetail: 'Keep uncommitted files in your working tree on the new tracking branch',
+        });
+      }
+    } catch (err) {
+      void vscode.window.showErrorMessage(`Could not inspect the working tree: ${describeError(err)}`);
+      return;
+    }
+    if (dirtyAction === 'cancel') {
+      return;
+    }
+    if (dirtyAction === 'leaveInWorktree') {
+      await this.openCreateWorktreeDialog(snapshot, {
+        initialBranchName: localName,
+        initialCreateBranch: true,
+        branchLocked: true,
+        startPoint: target.name,
+      });
+      return;
+    }
+    if (dirtyAction === 'discard' && !(await this.confirmDiscardWorkingTreeChanges())) {
+      return;
+    }
+    await this.runGitOperation(`Checking out ${target.name} as ${localName}`, async (root) => {
+      if (dirtyAction === 'stash') {
+        await this.gitService.stashChanges(root, `Auto-stash before switching to ${localName}`);
+      } else if (dirtyAction === 'discard') {
+        await this.gitService.discardWorkingTreeChanges(root);
+      }
+      await this.gitService.checkoutRemoteBranch(root, target.name, localName);
+    });
   }
 
   private async handlePush(targetBranchName?: string, openPrAfterPush = false): Promise<void> {
@@ -4127,6 +4359,9 @@ export class RepoCoordinator implements vscode.Disposable {
   private async handleSubmitCreateBranch(
     payload: { branchName: string; startPoint?: string; checkout: boolean; track: boolean },
   ): Promise<void> {
+    if (!this.ensureTrustedWorkspace()) {
+      return;
+    }
     const snapshot = this.lastSnapshot;
     if (!snapshot) {
       return;
@@ -4173,43 +4408,12 @@ export class RepoCoordinator implements vscode.Disposable {
     if (payload.checkout) {
       try {
         if (await this.gitService.hasWorkingTreeChanges(snapshot.repoRoot)) {
-          const choice = await vscode.window.showQuickPick(
-            [
-              {
-                label: 'Bring Changes to New Branch',
-                detail: 'Keep uncommitted files in your working tree on the new branch',
-              },
-              {
-                label: 'Stash Changes & Switch',
-                detail: 'Save uncommitted and untracked changes to a Git stash before switching',
-              },
-              {
-                label: 'Discard Changes & Switch',
-                detail: 'Permanently discard all uncommitted and untracked changes (cannot be undone)',
-              },
-              {
-                label: 'Leave Changes Here & Create Worktree…',
-                detail: 'Keep uncommitted files here and create the new branch in a separate worktree',
-              },
-              { label: 'Cancel' },
-            ],
-            {
-              title: 'Uncommitted Changes Detected',
-              placeHolder:
-                `Choose what to do with your uncommitted changes before switching to "${name}"`,
-              ignoreFocusOut: true,
-            },
-          );
-          dirtyAction =
-            choice?.label === 'Bring Changes to New Branch'
-              ? 'bring'
-              : choice?.label === 'Stash Changes & Switch'
-                ? 'stash'
-                : choice?.label === 'Discard Changes & Switch'
-                  ? 'discard'
-                  : choice?.label === 'Leave Changes Here & Create Worktree…'
-                    ? 'leaveInWorktree'
-                    : 'cancel';
+          dirtyAction = await this.promptDirtyWorktreeAction({
+            title: 'Uncommitted Changes Detected',
+            placeHolder: `Choose what to do with your uncommitted changes before switching to "${name}"`,
+            bringLabel: 'Bring Changes to New Branch',
+            bringDetail: 'Keep uncommitted files in your working tree on the new branch',
+          });
         }
       } catch (err) {
         void vscode.window.showErrorMessage(`Could not inspect the working tree: ${describeError(err)}`);
@@ -4229,16 +4433,7 @@ export class RepoCoordinator implements vscode.Disposable {
       return;
     }
     if (dirtyAction === 'discard') {
-      const discard = 'Yes, Discard All Changes';
-      const confirmation = await vscode.window.showQuickPick(
-        [{ label: discard }, { label: 'Cancel' }],
-        {
-          title: 'Confirm Permanent Discard',
-          placeHolder: 'Permanently discard all uncommitted and untracked changes? This action cannot be undone.',
-          ignoreFocusOut: true,
-        },
-      );
-      if (confirmation?.label !== discard) {
+      if (!(await this.confirmDiscardWorkingTreeChanges())) {
         return;
       }
     }
@@ -4254,6 +4449,66 @@ export class RepoCoordinator implements vscode.Disposable {
         track,
       });
     });
+  }
+
+  private async promptDirtyWorktreeAction(options: {
+    title: string;
+    placeHolder: string;
+    bringLabel: string;
+    bringDetail: string;
+  }): Promise<DirtyWorktreeAction> {
+    const choice = await vscode.window.showQuickPick(
+      [
+        { label: options.bringLabel, detail: options.bringDetail, action: 'bring' as const },
+        {
+          label: 'Stash Changes & Switch',
+          detail: 'Save uncommitted and untracked changes to a Git stash before switching',
+          action: 'stash' as const,
+        },
+        {
+          label: 'Discard Changes & Switch',
+          detail: 'Permanently discard all uncommitted and untracked changes (cannot be undone)',
+          action: 'discard' as const,
+        },
+        {
+          label: 'Leave Changes Here & Create Worktree…',
+          detail: 'Keep uncommitted files here and create the new branch in a separate worktree',
+          action: 'leaveInWorktree' as const,
+        },
+        { label: 'Cancel', action: 'cancel' as const },
+      ],
+      {
+        title: options.title,
+        placeHolder: options.placeHolder,
+        ignoreFocusOut: true,
+      },
+    );
+    if (choice?.label === options.bringLabel) {
+      return 'bring';
+    }
+    if (choice?.label === 'Stash Changes & Switch') {
+      return 'stash';
+    }
+    if (choice?.label === 'Discard Changes & Switch') {
+      return 'discard';
+    }
+    if (choice?.label === 'Leave Changes Here & Create Worktree…') {
+      return 'leaveInWorktree';
+    }
+    return 'cancel';
+  }
+
+  private async confirmDiscardWorkingTreeChanges(): Promise<boolean> {
+    const discard = 'Yes, Discard All Changes';
+    const confirmation = await vscode.window.showQuickPick(
+      [{ label: discard }, { label: 'Cancel' }],
+      {
+        title: 'Confirm Permanent Discard',
+        placeHolder: 'Permanently discard all uncommitted and untracked changes? This action cannot be undone.',
+        ignoreFocusOut: true,
+      },
+    );
+    return confirmation?.label === discard;
   }
 
   private async handleRenameBranch(target: string | undefined): Promise<void> {

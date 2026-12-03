@@ -633,12 +633,25 @@ button {
   justify-content: space-between;
 }
 
-.repos-header-row .clone-repository-button {
+.repos-header-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.repos-header-actions .icon-button {
   flex: 0 0 auto;
 }
 
 .empty-clone-node {
   padding: 4px 8px;
+}
+
+.empty-repository-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .empty-clone-repository-button {

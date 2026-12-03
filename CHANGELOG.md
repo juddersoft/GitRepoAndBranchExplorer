@@ -3,6 +3,15 @@
 All notable changes to **Git Repo & Branch Explorer** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.9.2] - 2026-12-03
+
+### Added
+- Branch switching now offers a dirty-worktree choice for local and remote checkouts: bring changes, stash and switch, discard and switch, leave changes here and create a worktree, or cancel.
+- Added **Initialize Repository** (`git init`) through the Command Palette and sidebar Repos header and empty state, with non-Git workspace-folder detection, nested-repository warnings, and clean zero-commit (unborn HEAD) snapshots.
+
+### Improved
+- Git Blame silently skips unborn-HEAD (zero-commit) repositories instead of showing a warning toast.
+
 ## [1.9.1] - 2026-12-01
 
 ### Added

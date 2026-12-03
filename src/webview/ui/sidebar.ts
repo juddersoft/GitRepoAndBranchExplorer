@@ -323,6 +323,7 @@ const branchTree = new BranchTree({
   },
   onSettingsMenu: showSettingsMenu,
   onCloneRepository: () => vscode.postMessage({ type: 'cloneRepository' }),
+  onInitRepository: () => vscode.postMessage({ type: 'initRepository' }),
   onOpenTimeline: () => vscode.postMessage({ type: 'openRepositoryPanel' }),
 });
 

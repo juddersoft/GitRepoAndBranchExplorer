@@ -600,10 +600,27 @@ describe('GitBlameService validation and fake runner', () => {
     }
   });
 
+  it.each([
+    'fatal: no such ref: HEAD',
+    "fatal: bad revision 'HEAD'",
+    "fatal: your current branch 'main' does not have any commits yet",
+  ])('gracefully returns null for unborn-HEAD diagnostic %j', async (stderr) => {
+    const runner: GitRunner = async () => {
+      throw new GitExecutionError('failed', 'COMMAND_FAILED', 128, stderr);
+    };
+    await expect(new GitBlameService(runner).getFileBlame('/repo', 'new-file.ts')).resolves.toBeNull();
+  });
+
   it('rethrows other GitExecutionError failures', async () => {
-    const error = new GitExecutionError('permission denied', 'COMMAND_FAILED', 128, 'permission denied');
-    const runner: GitRunner = async () => { throw error; };
-    await expect(new GitBlameService(runner).getFileBlame('/repo', 'src/file.ts')).rejects.toBe(error);
+    for (const stderr of [
+      'permission denied',
+      'fatal: corrupt loose object',
+      'error: unknown option `not-a-real-option`',
+    ]) {
+      const error = new GitExecutionError('failed', 'COMMAND_FAILED', 128, stderr);
+      const runner: GitRunner = async () => { throw error; };
+      await expect(new GitBlameService(runner).getFileBlame('/repo', 'src/file.ts')).rejects.toBe(error);
+    }
   });
 });
 

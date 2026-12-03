@@ -612,6 +612,52 @@ function isExpectedFailure(err: unknown): boolean {
 export class GitService {
   constructor(private readonly runGit: GitRunner = execGit) {}
 
+  public async findEnclosingRepoRoot(folderPath: string): Promise<string | null> {
+    if (typeof folderPath !== 'string') {
+      throw new Error('Folder path must be a string.');
+    }
+    if (/[\x00-\x1f\x7f]/.test(folderPath)) {
+      throw new Error('Folder path must not contain control characters.');
+    }
+    const target = folderPath.trim();
+    if (target.length === 0) {
+      throw new Error('Folder path must be non-empty.');
+    }
+    try {
+      const repoRoot = (await this.runGit(['rev-parse', '--show-toplevel'], target)).trim();
+      return repoRoot.length > 0 ? repoRoot : null;
+    } catch (err) {
+      if (err instanceof GitExecutionError && err.code === 'NOT_A_REPO') {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  public async initRepository(targetDir: string): Promise<string> {
+    if (typeof targetDir !== 'string') {
+      throw new Error('Target directory must be a string.');
+    }
+    if (/[\x00-\x1f\x7f]/.test(targetDir)) {
+      throw new Error('Target directory must not contain control characters.');
+    }
+    const target = targetDir.trim();
+    if (target.length === 0) {
+      throw new Error('Target directory must be non-empty.');
+    }
+    await fs.promises.mkdir(target, { recursive: true });
+    try {
+      await fs.promises.stat(path.join(target, '.git'));
+      throw new Error('This folder is already a Git repository.');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw err;
+      }
+    }
+    await this.runGit(['init'], target);
+    return path.resolve(target);
+  }
+
   public async cloneRepository(
     rawUrl: string,
     parentDir: string,

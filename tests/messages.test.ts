@@ -114,6 +114,15 @@ describe('cloneRepository message validation', () => {
   });
 });
 
+describe('initRepository message validation', () => {
+  it('accepts the exact message and rejects extra or polluted keys', () => {
+    expect(isWebviewToExtensionMessage({ type: 'initRepository' })).toBe(true);
+    expect(isWebviewToExtensionMessage({ type: 'initRepository', target: '/repo' })).toBe(false);
+    expect(isWebviewToExtensionMessage(JSON.parse('{"type":"initRepository","__proto__":{"polluted":true}}')))
+      .toBe(false);
+  });
+});
+
 describe('gitAction validation', () => {
   it('declares a target kind and label for every action', () => {
     expect(Object.keys(GIT_ACTION_TARGETS).sort()).toEqual(Object.keys(GIT_ACTION_LABELS).sort());

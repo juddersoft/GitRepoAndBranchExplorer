@@ -35,6 +35,7 @@ export interface BranchTreeCallbacks {
   onSelectRepository(repoRoot: string): void;
   onSettingsMenu(x: number, y: number): void;
   onCloneRepository(): void;
+  onInitRepository?(): void;
   /** Reopens the editor timeline tab (for when it was closed while the tree is still showing). */
   onOpenTimeline(): void;
 }
@@ -155,6 +156,13 @@ export class BranchTree {
       icon: 'clone',
     });
     clone.addEventListener('click', () => callbacks.onCloneRepository());
+    const initRepo = button({
+      className: 'icon-button init-repository-button',
+      label: 'Initialize Repository',
+      title: 'Initialize Repository…',
+      icon: 'initRepo',
+    });
+    initRepo.addEventListener('click', () => callbacks.onInitRepository?.());
 
     this.search = createSearchBox('Filter', (value) => callbacks.onFilterChange(value));
     this.busyEl = el('div', { className: 'sidebar-status busy-indicator', attrs: { role: 'status', 'aria-live': 'polite' } });
@@ -169,7 +177,7 @@ export class BranchTree {
       el('div', { className: 'sidebar-filter' }, [this.search.element]),
       el('div', { className: 'sidebar-header repos-header-row' }, [
         el('span', { className: 'sidebar-heading', text: 'Repos:' }),
-        clone,
+        el('div', { className: 'repos-header-actions' }, [clone, initRepo]),
       ]),
       this.busyEl,
       this.treeScroll,
@@ -220,9 +228,19 @@ export class BranchTree {
           showLabel: true,
         });
         clone.addEventListener('click', () => this.callbacks.onCloneRepository());
+        const initRepo = button({
+          className: 'empty-clone-repository-button empty-init-repository-button',
+          label: 'Initialize Repository…',
+          title: 'Initialize Repository…',
+          icon: 'initRepo',
+          showLabel: true,
+        });
+        initRepo.addEventListener('click', () => this.callbacks.onInitRepository?.());
         return [
           placeholder,
-          el('li', { className: 'tree-node empty-clone-node', attrs: { role: 'none' } }, [clone]),
+          el('li', { className: 'tree-node empty-clone-node', attrs: { role: 'none' } }, [
+            el('div', { className: 'empty-repository-actions' }, [clone, initRepo]),
+          ]),
         ];
       }
       return this.renderRepositories(state);

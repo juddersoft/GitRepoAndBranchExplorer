@@ -42,8 +42,13 @@ function isGracefulBlameFailure(err: unknown): err is GitExecutionError {
   }
   return (
     err.code === 'COMMAND_FAILED' &&
-    /no such path|exists on disk, but not in|pathspec.*did not match|untracked|not tracked|ignored file|is ignored|does not exist/i.test(
-      err.stderr,
+    (
+      /no such path|exists on disk, but not in|pathspec.*did not match|untracked|not tracked|ignored file|is ignored|does not exist/i.test(
+        err.stderr,
+      ) ||
+      /no such ref:\s*HEAD|bad revision ['"]?HEAD['"]?|does not have any commits yet/i.test(
+        err.stderr,
+      )
     )
   );
 }

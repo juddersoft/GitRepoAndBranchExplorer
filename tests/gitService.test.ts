@@ -34,6 +34,60 @@ const RS = '\x1e';
 
 const sha = (char: string): string => char.repeat(40);
 
+describe('GitService repository initialization', () => {
+  it('initializes a directory and snapshots a clean unborn HEAD', async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'git-init-service-'));
+    const target = path.join(parent, 'new repo');
+    const service = new GitService();
+    try {
+      const initialized = await service.initRepository(target);
+      expect(path.resolve(initialized)).toBe(path.resolve(target));
+      expect(fs.existsSync(path.join(target, '.git'))).toBe(true);
+
+      const snapshot = await service.getRepoSnapshot(target);
+      expect(path.basename(snapshot.repoRoot).toLowerCase()).toBe('new repo');
+      expect(fs.existsSync(path.join(snapshot.repoRoot, '.git'))).toBe(true);
+      expect(snapshot.commits).toEqual([]);
+      expect(snapshot.localBranches).toEqual([]);
+      expect(snapshot.hasMoreCommits).toBe(false);
+      expect(snapshot.currentBranch).not.toBeNull();
+      expect(snapshot.isDetachedHead).toBe(false);
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects already initialized folders and paths with control characters', async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'git-init-validation-'));
+    const target = path.join(parent, 'repo');
+    const service = new GitService();
+    try {
+      await service.initRepository(target);
+      await expect(service.initRepository(target)).rejects.toThrow('already a Git repository');
+      await expect(service.initRepository(`${path.join(parent, 'bad')}\u0001`)).rejects.toThrow(/control/i);
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('finds an enclosing repository only from inside it', async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'git-enclosing-repo-'));
+    const repo = path.join(parent, 'repo');
+    const nested = path.join(repo, 'nested');
+    const service = new GitService();
+    try {
+      fs.mkdirSync(nested, { recursive: true });
+      expect(await service.findEnclosingRepoRoot(parent)).toBeNull();
+      await service.initRepository(repo);
+      const enclosingRoot = await service.findEnclosingRepoRoot(nested);
+      expect(path.basename(enclosingRoot!).toLowerCase()).toBe('repo');
+      expect(fs.existsSync(path.join(enclosingRoot!, '.git'))).toBe(true);
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('GitService cloneRepository', () => {
   it('rejects unsafe URLs and folder names before spawning Git', async () => {
     const runGit = vi.fn<(args: readonly string[], cwd: string, options?: { signal?: AbortSignal }) => Promise<string>>();

@@ -15,6 +15,7 @@ import {
   COMPARE_WITH_PREVIOUS_REVISION_COMMAND,
   COPY_REMOTE_FILE_URL_COMMAND,
   GitRepoPanel,
+  INIT_REPOSITORY_COMMAND,
   OPEN_PREVIOUS_REVISION_COMMAND,
   OPEN_REPOSITORY_COMMAND,
   REFRESH_COMMAND,
@@ -54,6 +55,7 @@ export function activate(context: vscode.ExtensionContext): void {
       GitRepoPanel.refresh();
     }),
     vscode.commands.registerCommand(CLONE_REPOSITORY_COMMAND, () => GitRepoPanel.cloneRepository()),
+    vscode.commands.registerCommand(INIT_REPOSITORY_COMMAND, () => GitRepoPanel.initRepository()),
     vscode.commands.registerCommand(
       STASH_FILE_COMMAND,
       (uri?: vscode.Uri) => GitRepoPanel.stashFile(uri),

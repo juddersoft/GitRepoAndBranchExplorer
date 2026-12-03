@@ -119,6 +119,8 @@ const mocks = vi.hoisted(() => ({
   discoverWorkspaceRepositories: vi.fn(),
   createFileSystemWatcher: vi.fn(),
   cloneRepository: vi.fn(),
+  findEnclosingRepoRoot: vi.fn(),
+  initRepository: vi.fn(),
   listGitHubRepos: vi.fn(),
   listGitHubEnterpriseRepos: vi.fn(),
   listAzureDevOpsOrganizations: vi.fn(),
@@ -262,6 +264,8 @@ vi.mock('../src/git/gitService', () => ({
     resetCurrentBranch = mocks.resetCurrentBranch;
     revertMergeCommit = mocks.revertMergeCommit;
     cloneRepository = mocks.cloneRepository;
+    findEnclosingRepoRoot = mocks.findEnclosingRepoRoot;
+    initRepository = mocks.initRepository;
     createTag = mocks.createTag;
     deleteLocalTag = mocks.deleteLocalTag;
     pushTag = mocks.pushTag;
@@ -483,6 +487,8 @@ describe('RepoCoordinator', () => {
     mocks.fsExistsSync.mockImplementation((value: string) => value === '/repo');
     mocks.fsStatSync.mockImplementation(() => ({ isDirectory: () => true }));
     mocks.cloneRepository.mockResolvedValue('/repo/cloned');
+    mocks.findEnclosingRepoRoot.mockResolvedValue(null);
+    mocks.initRepository.mockResolvedValue('/repo');
     mocks.listGitHubRepos.mockResolvedValue([]);
     mocks.listGitHubEnterpriseRepos.mockResolvedValue([]);
     mocks.listAzureDevOpsOrganizations.mockResolvedValue([]);
@@ -2437,6 +2443,155 @@ describe('RepoCoordinator', () => {
     expect(host.onCurrentBranchChange).toHaveBeenLastCalledWith('feature');
   });
 
+  describe('dirty branch switching', () => {
+    const withRemote = (): RepoSnapshot => {
+      const snapshot = MAIN_AND_FEATURE();
+      const remote: BranchInfo = {
+        ...branch('origin/topic', false),
+        displayName: 'topic',
+        fullName: 'refs/remotes/origin/topic',
+        isRemote: true,
+        remoteName: 'origin',
+      };
+      snapshot.remoteGroups = [{ remoteName: 'origin', branches: [remote] }];
+      return snapshot;
+    };
+
+    const checkoutRemote = async (): Promise<void> => {
+      mocks.showInputBox.mockResolvedValue('topic-local');
+      coordinator.handleMessage('sidebar', {
+        type: 'gitAction',
+        payload: { action: 'checkoutRemoteBranch', target: 'origin/topic' },
+      });
+    };
+
+    it('cancels local and remote switching without invoking checkout', async () => {
+      mocks.getRepoSnapshot.mockResolvedValue(withRemote());
+      await openBoth();
+      mocks.hasWorkingTreeChanges.mockResolvedValue(true);
+      mocks.showQuickPick.mockResolvedValueOnce({ label: 'Cancel' });
+      coordinator.handleMessage('sidebar', {
+        type: 'checkoutBranch',
+        payload: { branchName: 'feature' },
+      });
+      await vi.waitFor(() => expect(mocks.showQuickPick).toHaveBeenCalledTimes(1));
+      expect(mocks.checkoutBranch).not.toHaveBeenCalled();
+
+      mocks.showQuickPick.mockResolvedValueOnce({ label: 'Cancel' });
+      await checkoutRemote();
+      await vi.waitFor(() => expect(mocks.showQuickPick).toHaveBeenCalledTimes(2));
+      expect(mocks.checkoutRemoteBranch).not.toHaveBeenCalled();
+    });
+
+    it('brings dirty changes to local and remote target branches', async () => {
+      mocks.getRepoSnapshot.mockResolvedValue(withRemote());
+      await openBoth();
+      mocks.hasWorkingTreeChanges.mockResolvedValue(true);
+      mocks.showQuickPick.mockResolvedValueOnce({ label: 'Bring Changes to Target Branch' });
+      coordinator.handleMessage('sidebar', {
+        type: 'checkoutBranch',
+        payload: { branchName: 'feature' },
+      });
+      await vi.waitFor(() => expect(mocks.checkoutBranch).toHaveBeenCalledWith('/repo', 'feature'));
+      expect(mocks.stashChanges).not.toHaveBeenCalled();
+      expect(mocks.discardWorkingTreeChanges).not.toHaveBeenCalled();
+
+      mocks.showQuickPick.mockResolvedValueOnce({ label: 'Bring Changes to New Tracking Branch' });
+      await checkoutRemote();
+      await vi.waitFor(() => expect(mocks.checkoutRemoteBranch).toHaveBeenCalledWith(
+        '/repo',
+        'origin/topic',
+        'topic-local',
+      ));
+    });
+
+    it('stashes inside the same local and remote checkout operation', async () => {
+      mocks.getRepoSnapshot.mockResolvedValue(withRemote());
+      await openBoth();
+      mocks.hasWorkingTreeChanges.mockResolvedValue(true);
+      mocks.showQuickPick.mockResolvedValueOnce({ label: 'Stash Changes & Switch' });
+      coordinator.handleMessage('sidebar', {
+        type: 'checkoutBranch',
+        payload: { branchName: 'feature' },
+      });
+      await vi.waitFor(() => expect(mocks.checkoutBranch).toHaveBeenCalled());
+      expect(mocks.stashChanges).toHaveBeenCalledWith('/repo', 'Auto-stash before switching to feature');
+      expect(mocks.stashChanges.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.checkoutBranch.mock.invocationCallOrder[0],
+      );
+
+      mocks.showQuickPick.mockResolvedValueOnce({ label: 'Stash Changes & Switch' });
+      await checkoutRemote();
+      await vi.waitFor(() => expect(mocks.checkoutRemoteBranch).toHaveBeenCalled());
+      expect(mocks.stashChanges).toHaveBeenLastCalledWith(
+        '/repo',
+        'Auto-stash before switching to topic-local',
+      );
+    });
+
+    it('requires a second silent confirmation before discarding for local and remote switches', async () => {
+      mocks.getRepoSnapshot.mockResolvedValue(withRemote());
+      await openBoth();
+      mocks.hasWorkingTreeChanges.mockResolvedValue(true);
+      mocks.showQuickPick
+        .mockResolvedValueOnce({ label: 'Discard Changes & Switch' })
+        .mockResolvedValueOnce({ label: 'Cancel' });
+      coordinator.handleMessage('sidebar', {
+        type: 'checkoutBranch',
+        payload: { branchName: 'feature' },
+      });
+      await vi.waitFor(() => expect(mocks.showQuickPick).toHaveBeenCalledTimes(2));
+      expect(mocks.discardWorkingTreeChanges).not.toHaveBeenCalled();
+      expect(mocks.checkoutBranch).not.toHaveBeenCalled();
+
+      mocks.showQuickPick
+        .mockResolvedValueOnce({ label: 'Discard Changes & Switch' })
+        .mockResolvedValueOnce({ label: 'Yes, Discard All Changes' });
+      await checkoutRemote();
+      await vi.waitFor(() => expect(mocks.checkoutRemoteBranch).toHaveBeenCalled());
+      expect(mocks.discardWorkingTreeChanges).toHaveBeenCalledWith('/repo');
+      expect(mocks.showQuickPick).toHaveBeenLastCalledWith(expect.any(Array), {
+        title: 'Confirm Permanent Discard',
+        placeHolder:
+          'Permanently discard all uncommitted and untracked changes? This action cannot be undone.',
+        ignoreFocusOut: true,
+      });
+    });
+
+    it('opens locked worktree dialogs for dirty local and remote switches', async () => {
+      mocks.getRepoSnapshot.mockResolvedValue(withRemote());
+      await openBoth();
+      mocks.hasWorkingTreeChanges.mockResolvedValue(true);
+      mocks.showQuickPick.mockResolvedValueOnce({ label: 'Leave Changes Here & Create Worktree…' });
+      coordinator.handleMessage('sidebar', {
+        type: 'checkoutBranch',
+        payload: { branchName: 'feature' },
+      });
+      await vi.waitFor(() => expect(editor.ofType('showCreateWorktreeDialog')).toHaveLength(1));
+      expect(editor.ofType('showCreateWorktreeDialog')[0]).toMatchObject({
+        payload: {
+          initialBranchName: 'feature',
+          initialCreateBranch: false,
+          branchLocked: true,
+        },
+      });
+
+      mocks.showQuickPick.mockResolvedValueOnce({ label: 'Leave Changes Here & Create Worktree…' });
+      await checkoutRemote();
+      await vi.waitFor(() => expect(editor.ofType('showCreateWorktreeDialog')).toHaveLength(2));
+      expect(editor.ofType('showCreateWorktreeDialog')[1]).toMatchObject({
+        payload: {
+          initialBranchName: 'topic-local',
+          initialCreateBranch: true,
+          branchLocked: true,
+          startPoint: 'origin/topic',
+        },
+      });
+      expect(mocks.checkoutBranch).not.toHaveBeenCalled();
+      expect(mocks.checkoutRemoteBranch).not.toHaveBeenCalled();
+    });
+  });
+
   it('shows an in-flight operation to a view that opens while it is running', async () => {
     await openBoth();
     let finish: () => void = () => undefined;
@@ -3944,6 +4099,81 @@ describe('RepoCoordinator', () => {
     await coordinator.cloneRepository();
     expect(mocks.showWarningMessage).toHaveBeenCalledWith(
       'Trust this workspace in VS Code before using Git Repo & Branch Explorer. Git commands are disabled in untrusted workspaces.',
+    );
+  });
+
+  it('does not inspect folders or initialize a repository in an untrusted workspace', async () => {
+    mocks.isTrusted = false;
+
+    await coordinator.initRepository();
+
+    expect(mocks.fsExistsSync).not.toHaveBeenCalled();
+    expect(mocks.findEnclosingRepoRoot).not.toHaveBeenCalled();
+    expect(mocks.initRepository).not.toHaveBeenCalled();
+  });
+
+  it('requires an explicit silent choice before creating a nested repository', async () => {
+    mocks.workspaceFolders = [{ name: 'project', uri: { fsPath: '/project' } }];
+    mocks.discoverWorkspaceRepositories.mockResolvedValue([]);
+    mocks.showQuickPick
+      .mockResolvedValueOnce({ label: 'Choose Another Folder on Disk…', action: 'choose' })
+      .mockResolvedValueOnce({ label: 'Cancel', action: 'cancel' });
+    mocks.showOpenDialog.mockResolvedValueOnce([{ fsPath: '/project/nested' }]);
+    mocks.findEnclosingRepoRoot.mockResolvedValueOnce('/project');
+
+    await coordinator.initRepository();
+
+    expect(mocks.findEnclosingRepoRoot).toHaveBeenCalledWith('/project/nested');
+    expect(mocks.showQuickPick).toHaveBeenLastCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ label: 'Create Nested Repository Here' }),
+        expect.objectContaining({ label: 'Cancel' }),
+      ]),
+      {
+        title: 'Folder Is Inside an Existing Git Repository',
+        placeHolder: 'Parent repository: /project',
+        ignoreFocusOut: true,
+      },
+    );
+    expect(mocks.initRepository).not.toHaveBeenCalled();
+  });
+
+  it('initializes an open non-Git workspace folder and selects it immediately', async () => {
+    mocks.workspaceFolders = [{ name: 'new-repo', uri: { fsPath: '/new-repo' } }];
+    mocks.discoverWorkspaceRepositories.mockResolvedValue([
+      {
+        repoRoot: '/new-repo',
+        repoName: 'new-repo',
+        commonDir: '/new-repo/.git',
+        currentBranch: 'main',
+        isDetachedHead: false,
+        isWorkspaceFolder: true,
+      },
+    ]);
+    mocks.getRepoSnapshot.mockResolvedValue({
+      ...MAIN_AND_FEATURE(),
+      repoName: 'new-repo',
+      repoRoot: '/new-repo',
+      currentBranch: 'main',
+      localBranches: [],
+      commits: [],
+    });
+    mocks.showQuickPick.mockResolvedValueOnce({
+      label: 'new-repo',
+      description: '/new-repo',
+      action: 'folder',
+      targetDir: '/new-repo',
+    });
+    mocks.initRepository.mockResolvedValueOnce('/new-repo');
+
+    await coordinator.initRepository();
+
+    expect(mocks.initRepository).toHaveBeenCalledWith('/new-repo');
+    expect(mocks.getRepoSnapshot).toHaveBeenCalledWith('/new-repo', {
+      skipTopLevelResolve: true,
+    });
+    expect(mocks.showInformationMessage).toHaveBeenCalledWith(
+      'Initialized Git repository in new-repo',
     );
   });
 

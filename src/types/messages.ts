@@ -162,6 +162,7 @@ export type WebviewToExtensionMessage =
   | { type: 'openRepositoryPanel' }
   | { type: 'requestRefresh' }
   | { type: 'cloneRepository' }
+  | { type: 'initRepository' }
   | { type: 'selectRepository'; payload: { repoRoot: string } }
   | { type: 'loadMoreCommits' }
   | { type: 'syncState'; payload: SyncStatePayload }
@@ -477,6 +478,7 @@ export function isWebviewToExtensionMessage(value: unknown): value is WebviewToE
     case 'loadMoreCommits':
     case 'stashChanges':
     case 'cloneRepository':
+    case 'initRepository':
     case 'closeFileHistory':
     case 'loadMoreFileHistory':
     case 'closeRefComparison':

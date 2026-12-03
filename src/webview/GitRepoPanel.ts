@@ -9,6 +9,7 @@ import { getLocalResourceRoots, getWebviewHtml } from './webviewResources';
 export const OPEN_REPOSITORY_COMMAND = 'gitRepoAndBranchExplorer.openRepository';
 export const REFRESH_COMMAND = 'gitRepoAndBranchExplorer.refresh';
 export const CLONE_REPOSITORY_COMMAND = 'gitRepoAndBranchExplorer.cloneRepository';
+export const INIT_REPOSITORY_COMMAND = 'gitRepoAndBranchExplorer.initRepository';
 export const STASH_FILE_COMMAND = 'gitRepoAndBranchExplorer.stashFile';
 export const VIEW_FILE_HISTORY_COMMAND = 'gitRepoAndBranchExplorer.viewFileHistory';
 export const VIEW_LINE_HISTORY_COMMAND = 'gitRepoAndBranchExplorer.viewLineHistory';
@@ -206,6 +207,10 @@ export class GitRepoPanel {
 
   public static async cloneRepository(): Promise<void> {
     await GitRepoPanel.coordinator?.cloneRepository();
+  }
+
+  public static async initRepository(): Promise<void> {
+    await GitRepoPanel.coordinator?.initRepository();
   }
 
   public static async stashFile(uri?: vscode.Uri): Promise<void> {
