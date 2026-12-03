@@ -257,7 +257,8 @@
     "compile:integration": "tsc -p tsconfig.integration.json",
     "pretest:integration": "npm run compile && npm run compile:integration",
     "test:integration": "vscode-test",
-    "package": "vsce package"
+    "package": "vsce package",
+    "screenshots:guide": "node scripts/capture-user-guide-screenshots.mjs"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
@@ -268,6 +269,7 @@
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.24.0",
+    "playwright": "^1.65.2",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
   }
