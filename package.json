@@ -2,7 +2,7 @@
   "name": "git-repo-and-branch-explorer",
   "displayName": "Git Repo & Branch Explorer",
   "description": "Visual Studio-style Git Repository window: free private-repo commit graph, blame, worktrees, stashes, file history & GitHub Enterprise/Azure DevOps. Zero accounts, telemetry, or forced AI.",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "publisher": "juddersoft",
   "license": "MIT",
   "icon": "media/icon.png",
