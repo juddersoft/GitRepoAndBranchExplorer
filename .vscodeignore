@@ -18,7 +18,7 @@ esbuild.js
 **/*.map
 **/*.vsix
 # Screenshots are Marketplace/Open VSX README links (raw GitHub URLs), not extension assets.
-media/screenshots/*.png
+media/screenshots/**
 media/user-guide/**
 scripts/**
 

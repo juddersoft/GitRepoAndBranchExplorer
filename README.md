@@ -1,6 +1,12 @@
 # Git Repo & Branch Explorer
 
-A Visual Studio-unified **Git Repository** window, natively for VS Code, Cursor, Windsurf, and VSCodium.
+> **100% Free & MIT Open Source · Free Private-Repo Commit Graph · GitHub Enterprise (`*.ghe.com`) & Azure DevOps Ready · No Account Required · Zero Telemetry · Zero Forced AI**
+
+**Works natively in VS Code, Cursor, Windsurf, VSCodium, Trae, and Eclipse Theia — zero competing AI bloat.**
+
+Git Repo & Branch Explorer delivers a **free private-repo commit graph** as a **Visual Studio Git Repository window**, with **Git Worktrees**, **Git Stash**, **File & Line History**, **Annotate**, and **Symbol Insights**, ready for **GitHub Enterprise (`*.ghe.com`)** and **Azure DevOps**.
+
+![Git Repo & Branch Explorer Hero Walkthrough](https://raw.githubusercontent.com/juddersoft/GitRepoAndBranchExplorer/main/media/screenshots/hero-demo.gif)
 
 ![Git Repo & Branch Explorer unified repository view](https://raw.githubusercontent.com/juddersoft/GitRepoAndBranchExplorer/main/media/screenshots/hero-unified-view.png)
 

@@ -1,7 +1,7 @@
 {
   "name": "git-repo-and-branch-explorer",
   "displayName": "Git Repo & Branch Explorer",
-  "description": "Visual Studio-style Git Repository explorer: branch/remote/tag tree in the Activity Bar, multi-lane SVG commit graph and history timeline in the editor, file diff inspection, and GitHub/Git Graph integration.",
+  "description": "Visual Studio-style Git Repository window: free private-repo commit graph, blame, worktrees, stashes, file history & GitHub Enterprise/Azure DevOps. Zero accounts, telemetry, or forced AI.",
   "version": "1.9.2",
   "publisher": "juddersoft",
   "license": "MIT",
@@ -25,16 +25,11 @@
     "Other"
   ],
   "keywords": [
-    "git",
-    "repository",
-    "branch",
-    "graph",
-    "history",
-    "visual studio",
-    "github",
+    "git graph",
     "git blame",
-    "annotate",
-    "gitlens alternative"
+    "commit graph",
+    "gitlens alternative",
+    "github enterprise"
   ],
   "main": "./dist/extension.js",
   "capabilities": {
@@ -258,7 +253,8 @@
     "pretest:integration": "npm run compile && npm run compile:integration",
     "test:integration": "vscode-test",
     "package": "vsce package",
-    "screenshots:guide": "node scripts/capture-user-guide-screenshots.mjs"
+    "screenshots:guide": "node scripts/capture-user-guide-screenshots.mjs",
+    "gif:hero": "node scripts/capture-hero-gif.mjs"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
