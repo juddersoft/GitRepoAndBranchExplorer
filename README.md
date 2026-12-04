@@ -4,7 +4,7 @@
 
 **Works natively in VS Code, Cursor, Windsurf, VSCodium, Trae, and Eclipse Theia — zero competing AI bloat.**
 
-Git Repo & Branch Explorer delivers a **free private-repo commit graph** as a **Visual Studio Git Repository window**, with **Git Worktrees**, **Git Stash**, **File & Line History**, **Annotate**, and **Symbol Insights**, ready for **GitHub Enterprise (`*.ghe.com`)** and **Azure DevOps**.
+Git Repo & Branch Explorer delivers a **free private-repo commit graph** as a **Visual Studio Git Repository window**, with **Inline Git Blame**, an **Annotate blame gutter**, **Symbol Insights (zero-line-jumping function/class authorship with opt-in CodeLens)**, **Git Worktrees**, **Git Stash**, **File & Line History**, ready for **GitHub Enterprise (`*.ghe.com`)** and **Azure DevOps**.
 
 ![Git Repo & Branch Explorer Hero Walkthrough](https://raw.githubusercontent.com/juddersoft/GitRepoAndBranchExplorer/main/media/screenshots/hero-demo.gif)
 
@@ -14,6 +14,8 @@ Git Repo & Branch Explorer delivers a **free private-repo commit graph** as a **
 
 ## Key Highlights
 
+- **Inline Git Blame & Annotate Gutter:** Subtle current-line inline blame (enabled by default), rich hover cards with one-click **Reveal in Commit Timeline**, Status Bar summary, and an on-demand Visual Studio-style full-file **Annotate** heat-map gutter.
+- **Symbol Insights & Opt-In CodeLens:** Function and class authorship (`authors • commits • last modified`) surfaced cleanly on hover, at the end of declaration lines, or in the Status Bar with **zero line-jumping**—plus optional cache-only **CodeLens** (`blame.symbolInsights.codeLens`) when you want traditional lenses above declarations, computed from the per-file blame cache with zero extra `git blame` processes.
 - Native Activity Bar sidebar plus a far-left, synchronized editor timeline.
 - Multi-repository workspace discovery with a **REPOS:** switcher and repository-aware blame and remote resolution.
 - **Find & Clone Repository** for GitHub, GitHub Enterprise, Azure DevOps, and direct repository URLs.
@@ -26,7 +28,6 @@ Git Repo & Branch Explorer delivers a **free private-repo commit graph** as a **
 - File and line history, revision stepping, and Ctrl/Cmd+click OLDER/NEWER two-revision compare.
 - **Compare References** for branches and commits, with Swap, ahead/behind summary, and Changed Files / Commits tabs.
 - Inline commit and file diff stats, Amend, pre-checked Patch, and remote file/line URL actions.
-- Non-intrusive, cache-only **Symbol Insights** with five independently configurable blame settings.
 - Hierarchical local and remote branch folders with optional, persisted folder branch counts.
 - Multi-lane SVG commit graph with draggable, persisted column widths and virtualized 500-commit background pagination.
 - Responsive **CHECKED OUT** pill that never obscures branch names.
@@ -37,7 +38,19 @@ Git Repo & Branch Explorer delivers a **free private-repo commit graph** as a **
 - Git Graph plus GitHub, GitHub Enterprise Cloud (`.ghe.com`), Azure DevOps, GitLab and Bitbucket browser integration.
 - Default-branch guards for **Create Pull Request in Browser** and **Push and Open PR in Browser**.
 - Cloud remotes use a sky-blue cloud, while local-drive remotes use a distinct drive icon, `(local)` marker and full-path tooltip.
-- Subtle inline Git blame and status-bar summaries, with an on-demand blame gutter and bounded, trust-gated caching.
+
+## How It Compares to GitLens
+
+| Capability | Git Repo & Branch Explorer | GitLens (Free / Pro) |
+|---|---|---|
+| Inline Git Blame & Hover Cards | Included free (on by default, plus one-click Reveal in Commit Timeline) | Included in Free |
+| Full-File Blame Gutter (Annotate) | Included free (Visual Studio-style heat-map gutter) | Included in Free |
+| Function/Class Authorship & CodeLens | Included free — **Symbol Insights** (hover, declaration-line inline, or status bar with **no line-jumping**) + **opt-in cache-only CodeLens** (`blame.symbolInsights.codeLens`) | CodeLens in Free (adds extra lines above declarations) |
+| Commit Graph on Private & Enterprise Repos | **100% Free & MIT** (virtualized, unlimited 500-commit paging) | Requires paid Pro ($10+/seat/mo) on private repos |
+| Git Worktrees on Private Repos | **100% Free & MIT** (Create Worktree modal, dirty-branch handoff, Cherry-Pick into Worktree) | Requires paid Pro on private repos |
+| File & Line History + Revision Compare | **100% Free & MIT** (single-line right-click, `OLDER`/`NEWER` two-revision diff, Compare References) | Basic history in Free; Visual File History requires Pro on private repos |
+| Account, Telemetry & AI Upsells | **None** (zero account, zero telemetry, zero forced AI) | Account/cloud features & AI upsells in Pro |
+| Enterprise Hosts & IDE Support | **GitHub Enterprise (`*.ghe.com`) & Azure DevOps** ready; works in VS Code, Cursor, Windsurf, VSCodium, Trae & Theia | GitHub/GitLab/Bitbucket/ADO; Pro required for advanced private workflows |
 
 ## Feature Walkthrough
 
@@ -85,7 +98,7 @@ Commit Details and the Changed Files drawer support one-click **Open File** acce
 
 *The optional gutter view adds Visual Studio-style blame annotations beside the file, on demand.*
 
-Subtle active-line inline Git blame and a Status Bar summary can be toggled with **Toggle Inline Git Blame** and configured in Settings. The blame hover card provides **Reveal in Commit Timeline**, **Open File Diff**, **Copy Commit Hash**, and **Open on GitHub** (when a GitHub remote is available). Enable an on-demand **Toggle File Blame Gutter (Annotate)** from the Command Palette or editor right-click menu. This stays free of per-function CodeLens bloat, uses a bounded per-file LRU cache, and is gated by Workspace Trust.
+Subtle active-line inline Git blame and a Status Bar summary can be toggled with **Toggle Inline Git Blame** and configured in Settings. The blame hover card provides **Reveal in Commit Timeline**, **Open File Diff**, **Copy Commit Hash**, and **Open on GitHub** (when a GitHub remote is available). Enable an on-demand **Toggle File Blame Gutter (Annotate)** from the Command Palette or editor right-click menu. Function and class authorship is provided by **Symbol Insights** with zero line-jumping by default, while opt-in cache-only **CodeLens** (`gitRepoAndBranchExplorer.blame.symbolInsights.codeLens`) is built in for developers who prefer traditional lenses above declarations. Blame features use a bounded per-file LRU cache and are gated by Workspace Trust.
 
 **Symbol Insights** are optional and non-intrusive: the master switch defaults on, hover insights default on, while declaration inline text, the status-bar tooltip, and cache-only CodeLens default off. The existing blame cache is reused, so enabled modes add zero extra `git blame` processes.
 

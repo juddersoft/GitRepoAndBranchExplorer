@@ -1,8 +1,8 @@
 {
   "name": "git-repo-and-branch-explorer",
   "displayName": "Git Repo & Branch Explorer",
-  "description": "Visual Studio-style Git Repository window: free private-repo commit graph, blame, worktrees, stashes, file history & GitHub Enterprise/Azure DevOps. Zero accounts, telemetry, or forced AI.",
-  "version": "1.9.3",
+  "description": "Visual Studio-style Git Repository window: free private-repo commit graph, inline Git blame, Annotate, Symbol Insights (opt-in CodeLens), worktrees, stashes, file history & GitHub Enterprise/ADO.",
+  "version": "1.9.4",
   "publisher": "juddersoft",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -27,7 +27,7 @@
   "keywords": [
     "git graph",
     "git blame",
-    "commit graph",
+    "codelens",
     "gitlens alternative",
     "github enterprise"
   ],

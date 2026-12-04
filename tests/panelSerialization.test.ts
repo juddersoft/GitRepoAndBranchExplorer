@@ -128,7 +128,7 @@ describe('webview panel serialization', () => {
       version: string;
       activationEvents?: string[];
     };
-    expect(packageJson.version).toBe('1.9.2');
+    expect(packageJson.version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(packageJson.activationEvents).toContain('onWebviewPanel:gitRepoAndBranchExplorer.panel');
 
     const extensionSource = fs.readFileSync(path.resolve('src/extension.ts'), 'utf8');

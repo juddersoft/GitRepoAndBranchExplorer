@@ -3,6 +3,16 @@
 All notable changes to **Git Repo & Branch Explorer** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.9.4] - 2026-12-04
+
+### Changed
+- Updated Marketplace/Open VSX metadata and `README.md` to highlight Inline Git Blame, Annotate, Symbol Insights, opt-in CodeLens, and a clear GitLens feature comparison.
+
+## [1.9.3] - 2026-12-03
+
+### Changed
+- Refreshed Marketplace/Open VSX metadata, `README.md`, user guide, and hero walkthrough GIF.
+
 ## [1.9.2] - 2026-12-03
 
 ### Added
