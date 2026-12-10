@@ -1,0 +1,62 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Git Repo & Branch Explorer
+labels:
+  - bug
+body:
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - WSL / Remote SSH / Dev Container
+    validations:
+      required: true
+
+  - type: dropdown
+    id: editor
+    attributes:
+      label: Editor
+      options:
+        - VS Code
+        - Cursor
+        - Windsurf
+        - VSCodium
+        - Trae
+        - Eclipse Theia
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Editor version, Extension version, and git --version output
+      placeholder: "Editor: ... | Extension: ... | git --version: ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe what happened and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: Provide exact, step-by-step instructions to reproduce the issue.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant Developer Tools Console or Extension Host output. Please scrub private repository URLs, internal names, and any other sensitive information.

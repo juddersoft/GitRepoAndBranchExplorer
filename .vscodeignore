@@ -9,6 +9,8 @@ node_modules/**
 .vscode-test/**
 .vscode-test.mjs
 .gitignore
+.github/**
+CONTRIBUTING.md
 .stignore
 tsconfig.json
 tsconfig.integration.json

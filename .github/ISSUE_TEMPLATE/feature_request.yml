@@ -1,0 +1,31 @@
+name: Feature Request
+description: Suggest a workflow improvement that fits a zero-bloat Visual Studio Git Repository experience
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Git Repo & Branch Explorer focuses on a Visual Studio-style unified Git Repository window with zero telemetry, zero accounts, and zero bloat. Please check whether the idea complements the extension or duplicates native Code-OSS features such as line staging, 3-way merge editors, or `.gitignore` authoring.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What Git workflow friction are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior or UX
+      description: Describe the workflow improvement you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: What alternatives or workarounds have you considered?

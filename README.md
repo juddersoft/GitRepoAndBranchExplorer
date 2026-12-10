@@ -1,5 +1,7 @@
 # Git Repo & Branch Explorer
 
+[![CI](https://github.com/juddersoft/GitRepoAndBranchExplorer/actions/workflows/ci.yml/badge.svg)](https://github.com/juddersoft/GitRepoAndBranchExplorer/actions/workflows/ci.yml) [![Socket Badge](https://badge.socket.dev/openvsx/package/juddersoft.git-repo-and-branch-explorer?platform=universal)](https://socket.dev/openvsx/package/juddersoft.git-repo-and-branch-explorer)
+
 > **100% Free & MIT Open Source · Free Private-Repo Commit Graph · GitHub Enterprise (`*.ghe.com`) & Azure DevOps Ready · No Account Required · Zero Telemetry · Zero Forced AI**
 
 **Works natively in VS Code, Cursor, Windsurf, VSCodium, Trae, and Eclipse Theia — zero competing AI bloat.**
@@ -277,6 +279,13 @@ Press <kbd>F5</kbd> with the **Run Extension** launch configuration to debug in 
 
 - Older history is fetched in 500-commit background chunks as needed, so very large repositories may take longer to reach their oldest commits.
 - Linked worktrees and submodules, where `.git` is a file rather than a folder, are not auto-refreshed by the watcher; use **Refresh**.
+
+## Solo-Maintainer Expectations
+
+- This project is maintained solo alongside full-time software engineering work.
+- Bug fixes and security or stability issues take priority over new feature requests.
+- Community pull requests are welcome; please see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Development and daily testing happen primarily on Windows. Automated CI runs across Windows, macOS, and Linux, so macOS- or Linux-specific edge-case fixes may invite the reporter to verify a test `.vsix`.
 
 ## License
 
