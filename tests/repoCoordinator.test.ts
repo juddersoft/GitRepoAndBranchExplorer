@@ -1330,23 +1330,44 @@ describe('RepoCoordinator', () => {
     );
   });
 
-  it('matches the longest Windows repository root case-insensitively without sibling collisions', async () => {
+  it('matches the longest repository root without sibling collisions', async () => {
+    const repoRoot = path.resolve('Repos', 'App');
+    const nestedRoot = path.join(repoRoot, 'Nested');
     mocks.discoverWorkspaceRepositories.mockResolvedValue([
-      { repoRoot: 'C:\\Repos\\App', repoName: 'App', commonDir: 'C:\\Repos\\App\\.git' },
-      { repoRoot: 'C:\\Repos\\App\\Nested', repoName: 'Nested', commonDir: 'C:\\Repos\\App\\Nested\\.git' },
+      { repoRoot, repoName: 'App', commonDir: path.join(repoRoot, '.git') },
+      { repoRoot: nestedRoot, repoName: 'Nested', commonDir: path.join(nestedRoot, '.git') },
     ]);
     mocks.getRepoSnapshot.mockImplementation(async () => ({
       ...MAIN_AND_FEATURE(),
-      repoRoot: 'C:\\Repos\\App',
+      repoRoot,
       repoName: 'App',
     }));
     await openBoth();
 
-    expect(coordinator.getRepoRootForFile('c:\\repos\\APP\\nested\\src\\file.ts')).toBe(
-      'C:\\Repos\\App\\Nested',
-    );
-    expect(coordinator.getRepoRootForFile('C:\\REPOS\\app-evil\\file.ts')).toBeNull();
+    expect(coordinator.getRepoRootForFile(path.join(nestedRoot, 'src', 'file.ts'))).toBe(nestedRoot);
+    expect(coordinator.getRepoRootForFile(path.join(repoRoot, '..', 'App-evil', 'file.ts'))).toBeNull();
   });
+
+  it.skipIf(process.platform !== 'win32')(
+    'matches the longest Windows repository root case-insensitively without sibling collisions',
+    async () => {
+      mocks.discoverWorkspaceRepositories.mockResolvedValue([
+        { repoRoot: 'C:\\Repos\\App', repoName: 'App', commonDir: 'C:\\Repos\\App\\.git' },
+        { repoRoot: 'C:\\Repos\\App\\Nested', repoName: 'Nested', commonDir: 'C:\\Repos\\App\\Nested\\.git' },
+      ]);
+      mocks.getRepoSnapshot.mockImplementation(async () => ({
+        ...MAIN_AND_FEATURE(),
+        repoRoot: 'C:\\Repos\\App',
+        repoName: 'App',
+      }));
+      await openBoth();
+
+      expect(coordinator.getRepoRootForFile('c:\\repos\\APP\\nested\\src\\file.ts')).toBe(
+        'C:\\Repos\\App\\Nested',
+      );
+      expect(coordinator.getRepoRootForFile('C:\\REPOS\\app-evil\\file.ts')).toBeNull();
+    },
+  );
 
   it('loads more commits single-flight and broadcasts only deduplicated appends', async () => {
     const snapshot = MAIN_AND_FEATURE();

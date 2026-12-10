@@ -659,6 +659,9 @@ describe.skipIf(!isGitAvailable())('GitBlameService against real temporary Git r
     const dir = makeTempDir();
     git(dir, 'init', '-b', 'main');
     fs.writeFileSync(path.join(dir, 'old.txt'), 'first line\nsecond line\n');
+    git(dir, 'config', 'user.name', 'Test User');
+    git(dir, 'config', 'user.email', 'test@example.com');
+    git(dir, 'config', 'commit.gpgsign', 'false');
     git(dir, 'add', 'old.txt');
     git(dir, '-c', 'user.name=Alice Author', '-c', 'user.email=alice@example.com', 'commit', '-m', 'Initial blame commit');
     git(dir, 'mv', 'old.txt', 'src-file.ts');
@@ -686,6 +689,9 @@ describe.skipIf(!isGitAvailable())('GitBlameService against real temporary Git r
   it('returns null cleanly for an untracked file in a tracked repository', async () => {
     const dir = makeTempDir();
     git(dir, 'init', '-b', 'main');
+    git(dir, 'config', 'user.name', 'Test User');
+    git(dir, 'config', 'user.email', 'test@example.com');
+    git(dir, 'config', 'commit.gpgsign', 'false');
     fs.writeFileSync(path.join(dir, 'tracked.txt'), 'tracked\n');
     git(dir, 'add', 'tracked.txt');
     git(dir, 'commit', '-m', 'Tracked file');

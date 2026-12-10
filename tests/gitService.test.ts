@@ -266,6 +266,9 @@ describe('GitService cloneRepository', () => {
     fs.mkdirSync(parent);
     execFileSync('git', ['init', '--bare', '--quiet', bare]);
     execFileSync('git', ['init', '--quiet', work]);
+    execFileSync('git', ['-C', work, 'config', 'user.name', 'Test']);
+    execFileSync('git', ['-C', work, 'config', 'user.email', 'test@example.com']);
+    execFileSync('git', ['-C', work, 'config', 'commit.gpgsign', 'false']);
     execFileSync('git', ['-C', work, '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
       'commit', '--allow-empty', '-m', 'initial'], { stdio: 'ignore' });
     execFileSync('git', ['-C', work, 'remote', 'add', 'origin', bare]);
@@ -1056,6 +1059,9 @@ describe('stash inspection with real repositories', () => {
         ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args],
         { encoding: 'utf8', windowsHide: true },
       ).trim();
+      git('config', 'user.name', 'Test');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'commit.gpgsign', 'false');
       fs.writeFileSync(path.join(repo, 'tracked.txt'), 'base\n');
       git('add', 'tracked.txt');
       git('commit', '-m', 'base');
@@ -1838,8 +1844,15 @@ describe.skipIf(!isGitAvailable())('GitService against real repositories', () =>
     return dir;
   }
 
-  const git = (cwd: string, ...args: string[]): Promise<string> =>
-    execGit(['-c', 'user.name=Test User', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], cwd);
+  const git = async (cwd: string, ...args: string[]): Promise<string> => {
+    if (args[0] !== 'init') {
+      await execGit(['config', 'user.name', 'Test User'], cwd);
+      await execGit(['config', 'user.email', 'test@example.com'], cwd);
+      await execGit(['config', 'commit.gpgsign', 'false'], cwd);
+      await execGit(['config', 'tag.gpgsign', 'false'], cwd);
+    }
+    return execGit(['-c', 'user.name=Test User', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], cwd);
+  };
 
   afterAll(() => {
     for (const dir of tempDirs) {
