@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as path from 'path';
 import type * as vscode from 'vscode';
 
 const mocks = vi.hoisted(() => ({
@@ -259,17 +260,35 @@ describe('Git diff repository authorization', () => {
 
   it('rejects sibling, traversal and unrelated roots at provideTextDocumentContent', () => {
     const provider = new GitShowContentProvider(new GitService(vi.fn(async () => 'contents')));
-    provider.setAllowedRepoRoots(['C:\\Repos\\MyApp']);
+    const allowedRoot = path.resolve('repos', 'myapp');
+    provider.setAllowedRepoRoots([allowedRoot]);
     for (const candidate of [
-      'C:\\Repos\\MyAppEvil',
-      'C:\\Repos\\MyApp\\..\\OtherRepo',
-      'C:\\Users\\Victim\\SecretRepo',
+      path.resolve('repos', 'myapp-evil'),
+      path.resolve('repos', 'myapp', '..', 'other'),
+      path.resolve('other', 'secret'),
     ]) {
       expect(() => provider.provideTextDocumentContent(showUri(candidate))).toThrow(
         REPOSITORY_ROOT_NOT_AUTHORIZED_MESSAGE,
       );
     }
   });
+
+  it.skipIf(process.platform !== 'win32')(
+    'rejects Windows sibling, traversal and unrelated roots at provideTextDocumentContent',
+    () => {
+      const provider = new GitShowContentProvider(new GitService(vi.fn(async () => 'contents')));
+      provider.setAllowedRepoRoots(['C:\\Repos\\MyApp']);
+      for (const candidate of [
+        'C:\\Repos\\MyAppEvil',
+        'C:\\Repos\\MyApp\\..\\OtherRepo',
+        'C:\\Users\\Victim\\SecretRepo',
+      ]) {
+        expect(() => provider.provideTextDocumentContent(showUri(candidate))).toThrow(
+          REPOSITORY_ROOT_NOT_AUTHORIZED_MESSAGE,
+        );
+      }
+    },
+  );
 
   it('rejects malformed, missing and non-object diff URI queries', () => {
     const provider = new GitShowContentProvider(new GitService(vi.fn(async () => 'contents')));
