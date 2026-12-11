@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import type { BranchInfo, ChangedFileEntry, CommitDetails, CommitNode, FileHistoryCommit, RefBadge, RefComparisonResult, RemoteGroup, RepoSnapshot, StashInfo, TagInfo, WorkingTreeFile, WorktreeInfo } from '../types/git';
+import type { BranchInfo, ChangedFileEntry, CommitDetails, CommitNode, FileHistoryCommit, InProgressOperationInfo, InProgressOperationKind, RefBadge, RefComparisonResult, RemoteGroup, RepoSnapshot, StashInfo, TagInfo, WorkingTreeFile, WorktreeInfo } from '../types/git';
 import { isChangedFileStatus, isSafeRefArgument, isSafeRepoRelativePath, MAX_FILE_PATH_LENGTH } from '../types/messages';
 import type { ExecGitOptions } from './gitExecutor';
 import { execGit, GitExecutionError, validateGitRef } from './gitExecutor';
@@ -68,6 +68,60 @@ function validateWorktreePath(worktreePath: string): string {
     throw new Error('Invalid worktree path.');
   }
   return worktreePath;
+}
+
+async function readOptionalGitFile(filePath: string): Promise<string | undefined> {
+  try {
+    return await fs.promises.readFile(filePath, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
+async function gitPathExists(filePath: string): Promise<boolean> {
+  try {
+    await fs.promises.stat(filePath);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return false;
+    }
+    throw err;
+  }
+}
+
+async function gitDirectoryExists(dirPath: string): Promise<boolean> {
+  try {
+    return (await fs.promises.stat(dirPath)).isDirectory();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return false;
+    }
+    throw err;
+  }
+}
+
+function parsePositiveGitInteger(value: string | undefined): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!/^[1-9]\d*$/.test(trimmed)) {
+    return undefined;
+  }
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
+function parseRebaseTargetLabel(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed.startsWith(LOCAL_PREFIX) ? trimmed.slice(LOCAL_PREFIX.length) : trimmed;
 }
 
 /** Parses `git worktree list --porcelain`, preserving paths containing spaces. */
@@ -703,13 +757,14 @@ export class GitService {
           (await this.runGit(['rev-parse', '--show-toplevel'], workspaceFolderPath)).trim(),
         );
 
-    const [refOutput, head, remoteOutput, worktreesResult, stashes, page] = await Promise.all([
+    const [refOutput, head, remoteOutput, worktreesResult, stashes, page, inProgressOperation] = await Promise.all([
       this.runGit(['for-each-ref', `--format=${FOR_EACH_REF_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'], repoRoot),
       this.resolveHead(repoRoot),
       this.runGit(['remote', '-v'], repoRoot),
       this.listWorktrees(repoRoot).catch(() => null),
       this.listStashes(repoRoot),
       this.readLog(repoRoot),
+      this.detectInProgressOperation(repoRoot).catch(() => undefined),
     ]);
     const refs = parseForEachRefOutput(refOutput);
     const worktrees = worktreesResult === null
@@ -771,8 +826,65 @@ export class GitService {
       worktrees,
       stashes,
       tags: refs.tags,
+      ...(inProgressOperation === undefined ? {} : { inProgressOperation }),
       ...page,
     };
+  }
+
+  public async detectInProgressOperation(repoRoot: string): Promise<InProgressOperationInfo | undefined> {
+    const rawGitDir = await this.runGit(['rev-parse', '--git-dir'], repoRoot);
+    const gitDir = path.resolve(repoRoot, rawGitDir.trim());
+    const rebaseMergeDir = path.join(gitDir, 'rebase-merge');
+    if (await gitDirectoryExists(rebaseMergeDir)) {
+      const [currentStep, totalSteps, headName] = await Promise.all([
+        readOptionalGitFile(path.join(rebaseMergeDir, 'msgnum')),
+        readOptionalGitFile(path.join(rebaseMergeDir, 'end')),
+        readOptionalGitFile(path.join(rebaseMergeDir, 'head-name')),
+      ]);
+      const parsedCurrentStep = parsePositiveGitInteger(currentStep);
+      const parsedTotalSteps = parsePositiveGitInteger(totalSteps);
+      const targetLabel = parseRebaseTargetLabel(headName);
+      return {
+        kind: 'rebase',
+        ...(parsedCurrentStep === undefined ? {} : { currentStep: parsedCurrentStep }),
+        ...(parsedTotalSteps === undefined ? {} : { totalSteps: parsedTotalSteps }),
+        ...(targetLabel === undefined ? {} : { targetLabel }),
+        canSkip: true,
+      };
+    }
+
+    const rebaseApplyDir = path.join(gitDir, 'rebase-apply');
+    if (
+      await gitDirectoryExists(rebaseApplyDir) &&
+      await gitPathExists(path.join(rebaseApplyDir, 'rebasing'))
+    ) {
+      const [currentStep, totalSteps, headName] = await Promise.all([
+        readOptionalGitFile(path.join(rebaseApplyDir, 'next')),
+        readOptionalGitFile(path.join(rebaseApplyDir, 'last')),
+        readOptionalGitFile(path.join(rebaseApplyDir, 'head-name')),
+      ]);
+      const parsedCurrentStep = parsePositiveGitInteger(currentStep);
+      const parsedTotalSteps = parsePositiveGitInteger(totalSteps);
+      const targetLabel = parseRebaseTargetLabel(headName);
+      return {
+        kind: 'rebase',
+        ...(parsedCurrentStep === undefined ? {} : { currentStep: parsedCurrentStep }),
+        ...(parsedTotalSteps === undefined ? {} : { totalSteps: parsedTotalSteps }),
+        ...(targetLabel === undefined ? {} : { targetLabel }),
+        canSkip: true,
+      };
+    }
+
+    if (await gitPathExists(path.join(gitDir, 'MERGE_HEAD'))) {
+      return { kind: 'merge', canSkip: false };
+    }
+    if (await gitPathExists(path.join(gitDir, 'CHERRY_PICK_HEAD'))) {
+      return { kind: 'cherryPick', canSkip: true };
+    }
+    if (await gitPathExists(path.join(gitDir, 'REVERT_HEAD'))) {
+      return { kind: 'revert', canSkip: true };
+    }
+    return undefined;
   }
 
   public async listWorktrees(repoRoot: string): Promise<WorktreeInfo[]> {
@@ -1362,6 +1474,49 @@ export class GitService {
 
   public async revertCommit(repoRoot: string, hash: string): Promise<void> {
     await this.runGit(['revert', '--no-edit', assertCommitHash(hash)], repoRoot, { timeoutMs: WORKTREE_GIT_TIMEOUT_MS });
+  }
+
+  public async continueInProgressOperation(
+    repoRoot: string,
+    kind: InProgressOperationKind,
+  ): Promise<void> {
+    const operationArgs = {
+      merge: ['merge', '--continue'],
+      rebase: ['rebase', '--continue'],
+      cherryPick: ['cherry-pick', '--continue'],
+      revert: ['revert', '--continue'],
+    } satisfies Record<InProgressOperationKind, string[]>;
+    await this.runGit(['-c', 'core.editor=true', ...operationArgs[kind]], repoRoot, {
+      timeoutMs: WORKTREE_GIT_TIMEOUT_MS,
+    });
+  }
+
+  public async abortInProgressOperation(
+    repoRoot: string,
+    kind: InProgressOperationKind,
+  ): Promise<void> {
+    const operationArgs = {
+      merge: ['merge', '--abort'],
+      rebase: ['rebase', '--abort'],
+      cherryPick: ['cherry-pick', '--abort'],
+      revert: ['revert', '--abort'],
+    } satisfies Record<InProgressOperationKind, string[]>;
+    await this.runGit(operationArgs[kind], repoRoot, { timeoutMs: WORKTREE_GIT_TIMEOUT_MS });
+  }
+
+  public async skipInProgressOperation(
+    repoRoot: string,
+    kind: InProgressOperationKind,
+  ): Promise<void> {
+    if (kind === 'merge') {
+      throw new Error('Merge operations do not support skipping.');
+    }
+    const operationArgs = {
+      rebase: ['rebase', '--skip'],
+      cherryPick: ['cherry-pick', '--skip'],
+      revert: ['revert', '--skip'],
+    } satisfies Record<Exclude<InProgressOperationKind, 'merge'>, string[]>;
+    await this.runGit(operationArgs[kind], repoRoot, { timeoutMs: WORKTREE_GIT_TIMEOUT_MS });
   }
 
   public async revertMergeCommit(repoRoot: string, hash: string, mainline = 1): Promise<void> {

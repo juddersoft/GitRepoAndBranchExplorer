@@ -30,7 +30,7 @@ import type { ParsedRemoteHost } from '../git/remoteUrlBuilder';
 import type { TrackedFetchResult } from '../git/trackedFetch';
 import { describeTrackedFetch, NOTHING_TO_FETCH_MESSAGE, planTrackedFetch } from '../git/trackedFetch';
 import { GitHubService } from '../github/githubService';
-import type { BranchInfo, ExternalIntegrationsInfo, FileHistoryResult, RefComparisonResult, RepoSnapshot, WorkingTreeFile, WorkspaceRepoInfo } from '../types/git';
+import type { BranchInfo, ExternalIntegrationsInfo, FileHistoryResult, InProgressOperationKind, RefComparisonResult, RepoSnapshot, WorkingTreeFile, WorkspaceRepoInfo } from '../types/git';
 import type {
   ActionStatusPayload,
   ExtensionToWebviewMessage,
@@ -54,7 +54,7 @@ import { extractShortRemoteBranchName } from './ui/branchCreateModel';
 import type { CreateWorktreeDialogPayload } from './ui/worktreeCreateModel';
 
 /** Git metadata whose changes mean branches, HEAD or remote refs moved outside this panel. */
-export const GIT_WATCH_GLOB = '.git/{HEAD,FETCH_HEAD,ORIG_HEAD,packed-refs,refs/**}';
+export const GIT_WATCH_GLOB = '.git/{HEAD,FETCH_HEAD,ORIG_HEAD,MERGE_HEAD,CHERRY_PICK_HEAD,REVERT_HEAD,packed-refs,refs/**,rebase-merge/**,rebase-apply/**}';
 export const GIT_WATCH_DEBOUNCE_MS = 400;
 export const WORKSPACE_TRUST_ERROR_MESSAGE =
   'Trust this workspace in VS Code before using Git Repo & Branch Explorer. Git commands are disabled in untrusted workspaces.';
@@ -151,8 +151,11 @@ function getInitState(
 }
 
 /** Hint appended to failures of operations that can stop half-way through with conflicts. */
-function conflictHint(command: string): string {
-  return `If Git reported conflicts, resolve them in the Source Control view or run "git ${command} --abort" in a terminal.`;
+function conflictHint(operation: 'merge' | 'rebase' | 'cherry-pick' | 'revert'): string {
+  if (operation === 'merge') {
+    return 'If Git reported conflicts, resolve them in the Source Control view, then use the Timeline banner to Continue or Abort.';
+  }
+  return 'If Git reported conflicts, resolve them in the Source Control view, then use the Timeline banner to Continue, Skip, or Abort.';
 }
 
 function isNotFullyMergedError(err: unknown): boolean {
@@ -2056,6 +2059,7 @@ export class RepoCoordinator implements vscode.Disposable {
     failureHint?: string,
     onError?: (error: unknown) => void,
     suppressErrorNotification = false,
+    conflictPause?: { label: string; canSkip: boolean },
   ): Promise<boolean> {
     if (!this.ensureTrustedWorkspace()) {
       return false;
@@ -2071,6 +2075,7 @@ export class RepoCoordinator implements vscode.Disposable {
     }
     this.operationInProgress = true;
     this.postActionStatus(true, `${title}\u2026`);
+    let refreshedAfterFailure = false;
     try {
       await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Notification, title, cancellable: false },
@@ -2080,15 +2085,26 @@ export class RepoCoordinator implements vscode.Disposable {
     } catch (err) {
       onError?.(err);
       if (!suppressErrorNotification) {
-        void vscode.window.showErrorMessage(
-          `${title} failed: ${describeError(err)}${failureHint === undefined ? '' : ` ${failureHint}`}`,
-        );
+        await this.loadRepository({}, true);
+        refreshedAfterFailure = true;
+        if (conflictPause && this.lastSnapshot?.inProgressOperation) {
+          const actions = conflictPause.canSkip ? 'Continue, Skip, or Abort' : 'Continue or Abort';
+          void vscode.window.showWarningMessage(
+            `${conflictPause.label} paused due to conflicts. Resolve them in the Source Control view, then use the Timeline banner to ${actions}.`,
+          );
+        } else {
+          void vscode.window.showErrorMessage(
+            `${title} failed: ${describeError(err)}${failureHint === undefined ? '' : ` ${failureHint}`}`,
+          );
+        }
       }
       return false;
     } finally {
       this.operationInProgress = false;
       this.postActionStatus(false);
-      await this.loadRepository({}, true);
+      if (!refreshedAfterFailure) {
+        await this.loadRepository({}, true);
+      }
     }
   }
 
@@ -2266,6 +2282,15 @@ export class RepoCoordinator implements vscode.Disposable {
       case 'applyPatch':
         await this.applyPatch();
         break;
+      case 'continueOperation':
+        await this.handleContinueOperation();
+        break;
+      case 'abortOperation':
+        await this.handleAbortOperation();
+        break;
+      case 'skipOperation':
+        await this.handleSkipOperation();
+        break;
       case 'removeWorktree':
         await this.handleRemoveWorktree(target);
         break;
@@ -2274,6 +2299,114 @@ export class RepoCoordinator implements vscode.Disposable {
         await this.handleRefComparison(action, target);
         break;
     }
+  }
+
+  private describeInProgressOperation(kind: InProgressOperationKind): string {
+    const labels: Record<InProgressOperationKind, string> = {
+      merge: 'Merge',
+      rebase: 'Rebase',
+      cherryPick: 'Cherry-Pick',
+      revert: 'Revert',
+    };
+    return labels[kind];
+  }
+
+  private async handleContinueOperation(): Promise<void> {
+    const snapshot = this.lastSnapshot;
+    if (snapshot === null) {
+      void vscode.window.showWarningMessage('No Git repository is loaded.');
+      return;
+    }
+    const op = snapshot.inProgressOperation;
+    if (!op) {
+      void vscode.window.showInformationMessage('No in-progress Git operation to continue.');
+      await this.loadRepository({}, true);
+      return;
+    }
+    const label = this.describeInProgressOperation(op.kind);
+    await this.runGitOperation(
+      `Continuing ${label}`,
+      (root) => this.gitService.continueInProgressOperation(root, op.kind),
+      'Resolve and stage conflicted files in Source Control before continuing.',
+    );
+  }
+
+  private async handleAbortOperation(): Promise<void> {
+    const snapshot = this.lastSnapshot;
+    if (snapshot === null) {
+      void vscode.window.showWarningMessage('No Git repository is loaded.');
+      return;
+    }
+    const op = snapshot.inProgressOperation;
+    if (!op) {
+      void vscode.window.showInformationMessage('No in-progress Git operation to abort.');
+      await this.loadRepository({}, true);
+      return;
+    }
+    const label = this.describeInProgressOperation(op.kind);
+    const confirmLabel = `Abort ${label}`;
+    const choice = await vscode.window.showQuickPick(
+      [
+        {
+          label: confirmLabel,
+          detail: 'Cancels the operation and restores the repository to its pre-operation state.',
+        },
+        { label: 'Cancel' },
+      ],
+      {
+        title: confirmLabel,
+        placeHolder: `Abort the in-progress ${label.toLowerCase()} and discard conflict resolution progress?`,
+        ignoreFocusOut: true,
+      },
+    );
+    if (choice?.label !== confirmLabel) {
+      return;
+    }
+    await this.runGitOperation(
+      `Aborting ${label}`,
+      (root) => this.gitService.abortInProgressOperation(root, op.kind),
+    );
+  }
+
+  private async handleSkipOperation(): Promise<void> {
+    const snapshot = this.lastSnapshot;
+    if (snapshot === null) {
+      void vscode.window.showWarningMessage('No Git repository is loaded.');
+      return;
+    }
+    const op = snapshot.inProgressOperation;
+    if (!op) {
+      void vscode.window.showInformationMessage('No in-progress Git operation to skip.');
+      await this.loadRepository({}, true);
+      return;
+    }
+    if (!op.canSkip || op.kind === 'merge') {
+      void vscode.window.showWarningMessage('The current Git operation does not support skipping commits.');
+      return;
+    }
+    const label = this.describeInProgressOperation(op.kind);
+    const confirmLabel = 'Skip Current Commit';
+    const choice = await vscode.window.showQuickPick(
+      [
+        {
+          label: confirmLabel,
+          detail: `Drops the current conflicting commit from the ${label} sequence.`,
+        },
+        { label: 'Cancel' },
+      ],
+      {
+        title: confirmLabel,
+        placeHolder: `Skip the current conflicting commit and continue ${label}?`,
+        ignoreFocusOut: true,
+      },
+    );
+    if (choice?.label !== confirmLabel) {
+      return;
+    }
+    await this.runGitOperation(
+      `Skipping commit during ${label}`,
+      (root) => this.gitService.skipInProgressOperation(root, op.kind),
+    );
   }
 
   private resolveAuthorizedLocalFolder(target: string | undefined): string | undefined {
@@ -3201,6 +3334,9 @@ export class RepoCoordinator implements vscode.Disposable {
       `Reverting merge commit ${commit.shortHash}`,
       (root) => this.gitService.revertMergeCommit(root, commit.hash, 1),
       conflictHint('revert'),
+      undefined,
+      false,
+      { label: 'Revert', canSkip: true },
     );
   }
 
@@ -3288,6 +3424,9 @@ export class RepoCoordinator implements vscode.Disposable {
       `Merging ${target.name} into ${current.name}`,
       (root) => this.gitService.mergeBranch(root, target.name),
       conflictHint('merge'),
+      undefined,
+      false,
+      { label: 'Merge', canSkip: false },
     );
   }
 
@@ -3314,6 +3453,9 @@ export class RepoCoordinator implements vscode.Disposable {
       `Rebasing ${current.name} onto ${target.name}`,
       (root) => this.gitService.rebaseOnto(root, target.name),
       conflictHint('rebase'),
+      undefined,
+      false,
+      { label: 'Rebase', canSkip: true },
     );
   }
 
@@ -3337,12 +3479,18 @@ export class RepoCoordinator implements vscode.Disposable {
         `Cherry-picking ${commit.shortHash}`,
         (root) => this.gitService.cherryPickCommit(root, lower),
         conflictHint('cherry-pick'),
+        undefined,
+        false,
+        { label: 'Cherry-pick', canSkip: true },
       );
     } else {
       await this.runGitOperation(
         `Reverting ${commit.shortHash}`,
         (root) => this.gitService.revertCommit(root, lower),
         conflictHint('revert'),
+        undefined,
+        false,
+        { label: 'Revert', canSkip: true },
       );
     }
   }
@@ -3427,7 +3575,7 @@ export class RepoCoordinator implements vscode.Disposable {
     const succeeded = await this.runGitOperation(
       `Cherry-picking ${commit.shortHash} into ${targetLabel}`,
       () => this.gitService.cherryPickCommit(targetWorktree.path, lower),
-      'If conflicts occurred in that worktree, open it to resolve them or run git cherry-pick --abort.',
+      'If Git reported conflicts, resolve them in the Source Control view, then use the Timeline banner to Continue, Skip, or Abort.',
       () => {
         gitOperationFailed = true;
       },

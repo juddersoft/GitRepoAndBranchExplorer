@@ -2322,6 +2322,181 @@ describe.skipIf(!isGitAvailable())('GitService against real repositories', () =>
     expect(fs.readFileSync(path.join(target, 'HEAD'), 'utf8').trim()).toBe('ref: refs/heads/main');
   });
 
+  it('detects no operation in a clean real repository', async () => {
+    const dir = makeTempDir();
+    await git(dir, 'init', '-b', 'main');
+    await git(dir, 'commit', '--allow-empty', '-m', 'initial');
+
+    await expect(service.detectInProgressOperation(dir)).resolves.toBeUndefined();
+  });
+
+  it('detects and aborts a real merge conflict, and continues a resolved merge', async () => {
+    const dir = makeTempDir();
+    await git(dir, 'init', '-b', 'main');
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'base\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'base');
+
+    await git(dir, 'checkout', '-b', 'feature');
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'feature\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'feature change');
+
+    await git(dir, 'checkout', 'main');
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'main\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'main change');
+
+    await git(dir, 'merge', 'feature').catch(() => undefined);
+    await expect(service.detectInProgressOperation(dir)).resolves.toEqual({ kind: 'merge', canSkip: false });
+    expect((await service.getRepoSnapshot(dir)).inProgressOperation).toEqual({ kind: 'merge', canSkip: false });
+
+    await service.abortInProgressOperation(dir, 'merge');
+    await expect(service.detectInProgressOperation(dir)).resolves.toBeUndefined();
+
+    await git(dir, 'merge', 'feature').catch(() => undefined);
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'resolved\n');
+    await git(dir, 'add', 'conflict.txt');
+    await service.continueInProgressOperation(dir, 'merge');
+    await expect(service.detectInProgressOperation(dir)).resolves.toBeUndefined();
+  });
+
+  it('detects a real rebase conflict with steps and target, then aborts it', async () => {
+    const dir = makeTempDir();
+    await git(dir, 'init', '-b', 'main');
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'base\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'base');
+
+    await git(dir, 'checkout', '-b', 'feature');
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'feature\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'feature change');
+
+    await git(dir, 'checkout', 'main');
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'main\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'main change');
+
+    await git(dir, 'checkout', 'feature');
+    await git(dir, 'rebase', 'main').catch(() => undefined);
+    const operation = await service.detectInProgressOperation(dir);
+    expect(operation).toMatchObject({
+      kind: 'rebase',
+      canSkip: true,
+      targetLabel: expect.stringMatching(/^(?!refs\/heads\/).+/),
+      currentStep: expect.any(Number),
+      totalSteps: expect.any(Number),
+    });
+
+    await service.abortInProgressOperation(dir, 'rebase');
+    await expect(service.detectInProgressOperation(dir)).resolves.toBeUndefined();
+  });
+
+  it('recognizes rebase-apply only when rebasing exists and ignores git am state', async () => {
+    const dir = makeTempDir();
+    await git(dir, 'init', '-b', 'main');
+    await git(dir, 'commit', '--allow-empty', '-m', 'initial');
+    const gitDirOutput = (await git(dir, 'rev-parse', '--git-dir')).trim();
+    const gitDir = path.resolve(dir, gitDirOutput);
+    const applyDir = path.join(gitDir, 'rebase-apply');
+    fs.mkdirSync(applyDir, { recursive: true });
+    fs.writeFileSync(path.join(applyDir, 'next'), '2\n');
+    fs.writeFileSync(path.join(applyDir, 'last'), '3\n');
+    fs.writeFileSync(path.join(applyDir, 'head-name'), 'refs/heads/topic\n');
+    fs.writeFileSync(path.join(applyDir, 'rebasing'), '');
+
+    await expect(service.detectInProgressOperation(dir)).resolves.toEqual({
+      kind: 'rebase',
+      currentStep: 2,
+      totalSteps: 3,
+      targetLabel: 'topic',
+      canSkip: true,
+    });
+
+    fs.rmSync(path.join(applyDir, 'rebasing'));
+    await expect(service.detectInProgressOperation(dir)).resolves.toBeUndefined();
+  });
+
+  it('detects a real cherry-pick conflict and aborts or skips it', async () => {
+    const dir = makeTempDir();
+    await git(dir, 'init', '-b', 'main');
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'base\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'base');
+
+    await git(dir, 'checkout', '-b', 'topic');
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'topic\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'topic change');
+    const topic = (await git(dir, 'rev-parse', 'HEAD')).trim();
+
+    await git(dir, 'checkout', 'main');
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'main\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'main change');
+
+    await git(dir, 'cherry-pick', topic).catch(() => undefined);
+    await expect(service.detectInProgressOperation(dir)).resolves.toEqual({ kind: 'cherryPick', canSkip: true });
+    await service.abortInProgressOperation(dir, 'cherryPick');
+    await expect(service.detectInProgressOperation(dir)).resolves.toBeUndefined();
+  });
+
+  it('detects a real revert conflict and aborts it', async () => {
+    const dir = makeTempDir();
+    await git(dir, 'init', '-b', 'main');
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'base\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'base');
+
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'to revert\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'target revert');
+    const target = (await git(dir, 'rev-parse', 'HEAD')).trim();
+
+    fs.writeFileSync(path.join(dir, 'conflict.txt'), 'later change\n');
+    await git(dir, 'add', 'conflict.txt');
+    await git(dir, 'commit', '-m', 'later change');
+
+    await git(dir, 'revert', '--no-edit', target).catch(() => undefined);
+    await expect(service.detectInProgressOperation(dir)).resolves.toEqual({ kind: 'revert', canSkip: true });
+    await service.abortInProgressOperation(dir, 'revert');
+    await expect(service.detectInProgressOperation(dir)).resolves.toBeUndefined();
+  });
+
+  it('detects a merge conflict only in a linked worktree, not in the main worktree', async () => {
+    const main = makeTempDir();
+    await git(main, 'init', '-b', 'main');
+    fs.writeFileSync(path.join(main, 'conflict.txt'), 'base\n');
+    await git(main, 'add', 'conflict.txt');
+    await git(main, 'commit', '-m', 'base');
+    await git(main, 'checkout', '-b', 'feature');
+    fs.writeFileSync(path.join(main, 'conflict.txt'), 'feature\n');
+    await git(main, 'add', 'conflict.txt');
+    await git(main, 'commit', '-m', 'feature');
+
+    await git(main, 'checkout', 'main');
+    fs.writeFileSync(path.join(main, 'conflict.txt'), 'main\n');
+    await git(main, 'add', 'conflict.txt');
+    await git(main, 'commit', '-m', 'main');
+
+    const worktree = path.join(makeTempDir(), 'linked');
+    await git(main, 'worktree', 'add', '-b', 'linked-feature', worktree, 'feature');
+    expect(fs.existsSync(path.join(worktree, '.git'))).toBe(true);
+    expect(fs.readFileSync(path.join(worktree, '.git'), 'utf8')).toMatch(/^gitdir:/);
+
+    await git(worktree, 'merge', 'main').catch(() => undefined);
+    await expect(service.detectInProgressOperation(worktree)).resolves.toEqual({ kind: 'merge', canSkip: false });
+    await expect(service.detectInProgressOperation(main)).resolves.toBeUndefined();
+  });
+
+  it('rejects skipping a merge without spawning Git', async () => {
+    const runGit = vi.fn(async () => '');
+    await expect(new GitService(runGit).skipInProgressOperation('/repo', 'merge'))
+      .rejects.toThrow(/do not support skipping/i);
+    expect(runGit).not.toHaveBeenCalled();
+  });
+
   it('compares two diverged branches with commit and changed-file details', async () => {
     const dir = makeTempDir();
     await git(dir, 'init', '-b', 'main');

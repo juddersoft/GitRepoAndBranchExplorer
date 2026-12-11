@@ -3,6 +3,11 @@
 All notable changes to **Git Repo & Branch Explorer** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.10.0] - 2026-12-11
+
+### Added
+- Added an in-progress operation banner that detects merge, rebase, cherry-pick, and revert sequences across main repositories and linked worktrees, with non-interactive **Continue**, **Skip**, and **Abort** actions.
+
 ## [1.9.4] - 2026-12-04
 
 ### Changed

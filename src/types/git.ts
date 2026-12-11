@@ -161,6 +161,16 @@ export interface WorkspaceRepoInfo {
   isWorkspaceFolder?: boolean;
 }
 
+export type InProgressOperationKind = 'merge' | 'rebase' | 'cherryPick' | 'revert';
+
+export interface InProgressOperationInfo {
+  kind: InProgressOperationKind;
+  currentStep?: number;
+  totalSteps?: number;
+  targetLabel?: string;
+  canSkip: boolean;
+}
+
 export interface RepoSnapshot {
   repoName: string;
   repoRoot: string;
@@ -176,4 +186,5 @@ export interface RepoSnapshot {
   tags: TagInfo[];
   commits: CommitNode[];
   hasMoreCommits: boolean;
+  inProgressOperation?: InProgressOperationInfo;
 }

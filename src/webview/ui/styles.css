@@ -1111,6 +1111,85 @@ button {
 
 /* ---------- Commit history table ---------- */
 
+.in-progress-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 10px;
+  color: var(--vscode-foreground);
+  background: var(--vscode-inputValidation-warningBackground);
+  border: 1px solid var(--vscode-inputValidation-warningBorder);
+}
+
+.in-progress-banner.hidden {
+  display: none;
+}
+
+.in-progress-copy {
+  display: flex;
+  min-width: 220px;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.in-progress-title {
+  font-weight: 600;
+}
+
+.in-progress-hint {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+}
+
+.in-progress-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.in-progress-button {
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.in-progress-button.primary {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border-color: var(--vscode-button-border, var(--vscode-button-background));
+}
+
+.in-progress-button.secondary {
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  border-color: var(--vscode-button-border, transparent);
+}
+
+.in-progress-button.danger {
+  color: var(--vscode-errorForeground);
+  background: var(--vscode-inputValidation-errorBackground);
+  border-color: var(--vscode-inputValidation-errorBorder);
+}
+
+.in-progress-button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.in-progress-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.in-progress-button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .file-history-banner {
   display: flex;
   align-items: center;

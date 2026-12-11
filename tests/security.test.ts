@@ -4,7 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateGitRef } from '../src/git/gitExecutor';
 import { buildRemoteFileUrl, parseRemoteHostInfo, validateCloneUrl } from '../src/git/remoteUrlBuilder';
 import { buildGitHubCommitUrl, buildRefMap, GitService, isValidCommitHash, parseForEachRefOutput, parseGitLogOutput } from '../src/git/gitService';
-import { isExtensionToWebviewMessage, isValidWebviewMessage, isWebviewToExtensionMessage } from '../src/types/messages';
+import {
+  isExtensionToWebviewMessage,
+  isRepoSnapshotShape,
+  isValidWebviewMessage,
+  isWebviewToExtensionMessage,
+} from '../src/types/messages';
 import { buildCspHeader, getNonce } from '../src/webview/security';
 import { GitShowContentProvider } from '../src/git/gitDiffProvider';
 
@@ -162,6 +167,80 @@ describe('Phase 20 reference comparison security', () => {
     const historyPane = fs.readFileSync(path.join(uiDir, 'HistoryPane.ts'), 'utf8');
     expect(historyPane).toContain('compare-refs-banner');
     expect(historyPane).toContain('changed-file-list');
+  });
+});
+
+describe('Phase 21 in-progress operation security', () => {
+  it.each(['continueOperation', 'abortOperation', 'skipOperation'] as const)(
+    'accepts the targetless %s git action',
+    (action) => {
+      expect(isWebviewToExtensionMessage({
+        type: 'gitAction',
+        payload: { action },
+      })).toBe(true);
+    },
+  );
+
+  it.each(['continueOperation', 'abortOperation', 'skipOperation'] as const)(
+    'rejects targets and prototype-pollution keys for %s',
+    (action) => {
+      for (const target of ['merge', '--exec=calc', '']) {
+        expect(isWebviewToExtensionMessage({
+          type: 'gitAction',
+          payload: { action, target },
+        })).toBe(false);
+      }
+      for (const key of ['__proto__', 'constructor', 'prototype']) {
+        const payload = JSON.parse(`{"action":"${action}","${key}":{}}`) as unknown;
+        expect(isWebviewToExtensionMessage({ type: 'gitAction', payload })).toBe(false);
+      }
+    },
+  );
+
+  const snapshot = (inProgressOperation: unknown): Record<string, unknown> => ({
+    repoName: 'repo',
+    repoRoot: '/repo',
+    currentBranch: 'main',
+    isDetachedHead: false,
+    localBranches: [],
+    remoteGroups: [],
+    worktrees: [],
+    tags: [],
+    commits: [],
+    hasMoreCommits: false,
+    inProgressOperation,
+  });
+
+  it('accepts valid in-progress operation snapshot shapes', () => {
+    expect(isRepoSnapshotShape(snapshot({ kind: 'merge', canSkip: false }))).toBe(true);
+    expect(isRepoSnapshotShape(snapshot({
+      kind: 'rebase',
+      canSkip: true,
+      currentStep: 2,
+      totalSteps: 4,
+      targetLabel: 'main',
+    }))).toBe(true);
+    expect(isRepoSnapshotShape(snapshot({ kind: 'cherryPick', canSkip: true }))).toBe(true);
+    expect(isRepoSnapshotShape(snapshot({ kind: 'revert', canSkip: true }))).toBe(true);
+  });
+
+  it('rejects malformed in-progress operation snapshot shapes', () => {
+    for (const operation of [
+      { kind: 'unknown', canSkip: false },
+      { kind: 'merge', canSkip: 'false' },
+      { kind: 'rebase', canSkip: true, currentStep: 0 },
+      { kind: 'rebase', canSkip: true, currentStep: -1 },
+      { kind: 'rebase', canSkip: true, currentStep: 1.5 },
+      { kind: 'rebase', canSkip: true, totalSteps: 0 },
+      { kind: 'rebase', canSkip: true, totalSteps: -1 },
+      { kind: 'rebase', canSkip: true, totalSteps: 2.5 },
+      { kind: 'rebase', canSkip: true, targetLabel: 123 },
+      JSON.parse('{"kind":"merge","canSkip":false,"__proto__":{}}'),
+      JSON.parse('{"kind":"merge","canSkip":false,"constructor":{}}'),
+      JSON.parse('{"kind":"merge","canSkip":false,"prototype":{}}'),
+    ]) {
+      expect(isRepoSnapshotShape(snapshot(operation))).toBe(false);
+    }
   });
 });
 

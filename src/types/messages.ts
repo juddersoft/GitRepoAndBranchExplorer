@@ -52,7 +52,10 @@ export type GitAction =
   | 'copyWorktreePath'
   | 'amendCommit'
   | 'createPatch'
-  | 'applyPatch';
+  | 'applyPatch'
+  | 'continueOperation'
+  | 'abortOperation'
+  | 'skipOperation';
 
 export const GIT_ACTION_LABELS: Readonly<Record<GitAction, string>> = {
   fetch: 'Fetch',
@@ -92,6 +95,9 @@ export const GIT_ACTION_LABELS: Readonly<Record<GitAction, string>> = {
   createPatch: 'Create Patch',
   applyPatch: 'Apply Patch',
   openInExplorer: 'Open Local Folder in Explorer',
+  continueOperation: 'Continue Operation',
+  abortOperation: 'Abort Operation',
+  skipOperation: 'Skip Commit',
 };
 
 /** What a `gitAction` must carry in `target`: nothing, a ref/hash, a path, or a stash reflog selector. */
@@ -135,6 +141,9 @@ export const GIT_ACTION_TARGETS: Readonly<Record<GitAction, GitActionTargetKind>
   amendCommit: 'commit',
   createPatch: 'commit',
   applyPatch: 'none',
+  continueOperation: 'none',
+  abortOperation: 'none',
+  skipOperation: 'none',
 };
 
 export interface GitActionPayload {
@@ -701,7 +710,8 @@ function isOpenFileDiffPayload(payload: Record<string, unknown>): boolean {
 
 export const isValidWebviewMessage = isWebviewToExtensionMessage;
 
-function isRepoSnapshotShape(p: Record<string, unknown>): boolean {
+export function isRepoSnapshotShape(p: Record<string, unknown>): boolean {
+  const inProgressOperation = p.inProgressOperation;
   return (
     typeof p.repoName === 'string' &&
     typeof p.repoRoot === 'string' &&
@@ -716,7 +726,30 @@ function isRepoSnapshotShape(p: Record<string, unknown>): boolean {
     Array.isArray(p.remoteGroups) &&
     Array.isArray(p.tags) &&
     Array.isArray(p.commits) &&
-    typeof p.hasMoreCommits === 'boolean'
+    typeof p.hasMoreCommits === 'boolean' &&
+    (inProgressOperation === undefined || isInProgressOperationInfoShape(inProgressOperation))
+  );
+}
+
+function isInProgressOperationInfoShape(value: unknown): boolean {
+  if (
+    !isSafeRecord(value) ||
+    !hasOnlyFields(value, ['kind', 'currentStep', 'totalSteps', 'targetLabel', 'canSkip'])
+  ) {
+    return false;
+  }
+  const kind = ownField(value, 'kind');
+  const currentStep = ownField(value, 'currentStep');
+  const totalSteps = ownField(value, 'totalSteps');
+  const targetLabel = ownField(value, 'targetLabel');
+  return (
+    (kind === 'merge' || kind === 'rebase' || kind === 'cherryPick' || kind === 'revert') &&
+    typeof ownField(value, 'canSkip') === 'boolean' &&
+    (currentStep === undefined ||
+      (typeof currentStep === 'number' && Number.isFinite(currentStep) && Number.isInteger(currentStep) && currentStep > 0)) &&
+    (totalSteps === undefined ||
+      (typeof totalSteps === 'number' && Number.isFinite(totalSteps) && Number.isInteger(totalSteps) && totalSteps > 0)) &&
+    (targetLabel === undefined || typeof targetLabel === 'string')
   );
 }
 

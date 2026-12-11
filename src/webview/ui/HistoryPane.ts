@@ -235,6 +235,11 @@ export class HistoryPane {
   private readonly toggleButtons = new Map<BadgeKindToggle, HTMLButtonElement>();
   private readonly toggleCounts = new Map<BadgeKindToggle, HTMLElement>();
   private readonly search: ReturnType<typeof createSearchBox>;
+  private readonly inProgressBanner: HTMLDivElement;
+  private readonly inProgressTitle: HTMLSpanElement;
+  private readonly inProgressContinueButton: HTMLButtonElement;
+  private readonly inProgressSkipButton: HTMLButtonElement;
+  private readonly inProgressAbortButton: HTMLButtonElement;
   private readonly banner: HTMLElement;
   private readonly breadcrumbText: HTMLElement;
   private readonly refFilterStatus: HTMLElement;
@@ -333,6 +338,41 @@ export class HistoryPane {
       el('div', { className: 'toolbar-search' }, [this.search.element]),
       this.tabPinButton,
     ]);
+
+    this.inProgressBanner = document.createElement('div');
+    this.inProgressBanner.className = 'in-progress-banner hidden';
+    this.inProgressBanner.setAttribute('role', 'status');
+    this.inProgressTitle = el('span', { className: 'in-progress-title' });
+    const inProgressHint = el('span', {
+      className: 'in-progress-hint',
+      text: 'Resolve any conflicts in Source Control, then continue or abort.',
+    });
+    this.inProgressContinueButton = button({
+      className: 'in-progress-button primary',
+      label: 'Continue',
+      showLabel: true,
+    });
+    this.inProgressSkipButton = button({
+      className: 'in-progress-button secondary',
+      label: 'Skip',
+      showLabel: true,
+    });
+    this.inProgressAbortButton = button({
+      className: 'in-progress-button danger',
+      label: 'Abort',
+      showLabel: true,
+    });
+    this.inProgressContinueButton.addEventListener('click', () => callbacks.onGitAction('continueOperation'));
+    this.inProgressSkipButton.addEventListener('click', () => callbacks.onGitAction('skipOperation'));
+    this.inProgressAbortButton.addEventListener('click', () => callbacks.onGitAction('abortOperation'));
+    this.inProgressBanner.append(
+      el('div', { className: 'in-progress-copy' }, [this.inProgressTitle, inProgressHint]),
+      el('div', { className: 'in-progress-actions' }, [
+        this.inProgressContinueButton,
+        this.inProgressSkipButton,
+        this.inProgressAbortButton,
+      ]),
+    );
 
     this.banner = el('div', { className: 'status-banner', attrs: { role: 'alert' } });
     this.banner.hidden = true;
@@ -506,6 +546,7 @@ export class HistoryPane {
 
     this.element = el('section', { className: 'pane pane-right' }, [
       toolbar,
+      this.inProgressBanner,
       this.banner,
       this.fileHistoryBanner,
       this.compareRefsBanner,
@@ -566,6 +607,7 @@ export class HistoryPane {
     }
     this.search.sync(state.historyFilterText);
 
+    this.renderInProgressBanner(state);
     this.banner.hidden = state.snapshot !== null || state.errorMessage === null;
     this.banner.textContent = state.snapshot === null ? state.errorMessage ?? '' : '';
 
@@ -621,6 +663,32 @@ export class HistoryPane {
     const refStatus = describeRefFilterStatus(snapshot, state);
     this.refFilterStatus.hidden = refStatus === null;
     this.refFilterStatus.textContent = refStatus ?? '';
+  }
+
+  private renderInProgressBanner(state: ExplorerUiState): void {
+    const operation = state.snapshot?.inProgressOperation;
+    this.inProgressBanner.classList.toggle('hidden', operation === undefined);
+    if (operation === undefined) {
+      return;
+    }
+    const labels = {
+      merge: 'Merge',
+      rebase: 'Rebase',
+      cherryPick: 'Cherry-pick',
+      revert: 'Revert',
+    } as const;
+    const target = operation.targetLabel ? ` on ${operation.targetLabel}` : '';
+    let step = '';
+    if (operation.currentStep !== undefined && operation.totalSteps !== undefined) {
+      step = ` (step ${operation.currentStep} of ${operation.totalSteps})`;
+    } else if (operation.currentStep !== undefined) {
+      step = ` (step ${operation.currentStep})`;
+    }
+    this.inProgressTitle.textContent = `${labels[operation.kind]} in progress${target}${step}`;
+    this.inProgressSkipButton.hidden = !operation.canSkip;
+    this.inProgressContinueButton.disabled = state.isBusy;
+    this.inProgressSkipButton.disabled = state.isBusy;
+    this.inProgressAbortButton.disabled = state.isBusy;
   }
 
   private renderFileHistoryBanner(state: ExplorerUiState): void {

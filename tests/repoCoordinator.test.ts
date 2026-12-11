@@ -88,6 +88,9 @@ const mocks = vi.hoisted(() => ({
   rebaseOnto: vi.fn(),
   cherryPickCommit: vi.fn(),
   revertCommit: vi.fn(),
+  continueInProgressOperation: vi.fn(),
+  abortInProgressOperation: vi.fn(),
+  skipInProgressOperation: vi.fn(),
   deleteLocalBranch: vi.fn(),
   checkoutRemoteBranch: vi.fn(),
   resetCurrentBranch: vi.fn(),
@@ -259,6 +262,9 @@ vi.mock('../src/git/gitService', () => ({
     rebaseOnto = mocks.rebaseOnto;
     cherryPickCommit = mocks.cherryPickCommit;
     revertCommit = mocks.revertCommit;
+    continueInProgressOperation = mocks.continueInProgressOperation;
+    abortInProgressOperation = mocks.abortInProgressOperation;
+    skipInProgressOperation = mocks.skipInProgressOperation;
     deleteLocalBranch = mocks.deleteLocalBranch;
     checkoutRemoteBranch = mocks.checkoutRemoteBranch;
     resetCurrentBranch = mocks.resetCurrentBranch;
@@ -538,6 +544,9 @@ describe('RepoCoordinator', () => {
       changedFiles: [],
     });
     mocks.amendLastCommit.mockResolvedValue(undefined);
+    mocks.continueInProgressOperation.mockResolvedValue(undefined);
+    mocks.abortInProgressOperation.mockResolvedValue(undefined);
+    mocks.skipInProgressOperation.mockResolvedValue(undefined);
     mocks.createCommitPatch.mockResolvedValue('From: test\npatch body\n');
     mocks.applyPatchFile.mockResolvedValue(undefined);
     mocks.writeFile.mockResolvedValue(undefined);
@@ -609,6 +618,117 @@ describe('RepoCoordinator', () => {
     coordinator.attach(editor);
     coordinator.handleMessage('editor', { type: 'webviewReady' });
   }
+
+  describe('in-progress operation banner actions', () => {
+    it('continues the host-side operation and refreshes the snapshot', async () => {
+      const snapshot = { ...MAIN_AND_FEATURE(), inProgressOperation: { kind: 'merge' as const, canSkip: false } };
+      mocks.getRepoSnapshot.mockResolvedValue(snapshot);
+      await openBoth();
+      const snapshotCallsBefore = mocks.getRepoSnapshot.mock.calls.length;
+
+      coordinator.handleMessage('sidebar', {
+        type: 'gitAction',
+        payload: { action: 'continueOperation' },
+      });
+
+      await vi.waitFor(() => expect(mocks.continueInProgressOperation).toHaveBeenCalledWith('/repo', 'merge'));
+      await vi.waitFor(() => expect(mocks.getRepoSnapshot.mock.calls.length).toBeGreaterThan(snapshotCallsBefore));
+      expect(mocks.abortInProgressOperation).not.toHaveBeenCalled();
+      expect(mocks.skipInProgressOperation).not.toHaveBeenCalled();
+    });
+
+    it('uses a silent abort QuickPick and respects Cancel or dismissal', async () => {
+      const snapshot = { ...MAIN_AND_FEATURE(), inProgressOperation: { kind: 'merge' as const, canSkip: false } };
+      mocks.getRepoSnapshot.mockResolvedValue(snapshot);
+      await openBoth();
+      const snapshotCallsBefore = mocks.getRepoSnapshot.mock.calls.length;
+
+      mocks.showQuickPick.mockResolvedValueOnce('Cancel');
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'abortOperation' } });
+      await vi.waitFor(() => expect(mocks.showQuickPick).toHaveBeenCalled());
+      expect(mocks.abortInProgressOperation).not.toHaveBeenCalled();
+
+      mocks.showQuickPick.mockResolvedValueOnce(undefined);
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'abortOperation' } });
+      await vi.waitFor(() => expect(mocks.showQuickPick).toHaveBeenCalledTimes(2));
+      expect(mocks.abortInProgressOperation).not.toHaveBeenCalled();
+
+      mocks.showQuickPick.mockResolvedValueOnce({ label: 'Abort Merge' });
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'abortOperation' } });
+      await vi.waitFor(() => expect(mocks.abortInProgressOperation).toHaveBeenCalledWith('/repo', 'merge'));
+      await vi.waitFor(() => expect(mocks.getRepoSnapshot.mock.calls.length).toBeGreaterThan(snapshotCallsBefore));
+      expect(mocks.showQuickPick).toHaveBeenLastCalledWith(
+        expect.any(Array),
+        expect.objectContaining({ ignoreFocusOut: true }),
+      );
+    });
+
+    it('warns and does not open a QuickPick when skip is unsupported', async () => {
+      const snapshot = { ...MAIN_AND_FEATURE(), inProgressOperation: { kind: 'merge' as const, canSkip: false } };
+      mocks.getRepoSnapshot.mockResolvedValue(snapshot);
+      await openBoth();
+
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'skipOperation' } });
+      await vi.waitFor(() => expect(mocks.showWarningMessage).toHaveBeenCalledWith(
+        'The current Git operation does not support skipping commits.',
+      ));
+      expect(mocks.showQuickPick).not.toHaveBeenCalled();
+      expect(mocks.skipInProgressOperation).not.toHaveBeenCalled();
+    });
+
+    it('uses a silent skip QuickPick and respects cancellation', async () => {
+      const snapshot = { ...MAIN_AND_FEATURE(), inProgressOperation: { kind: 'rebase' as const, canSkip: true } };
+      mocks.getRepoSnapshot.mockResolvedValue(snapshot);
+      await openBoth();
+      const snapshotCallsBefore = mocks.getRepoSnapshot.mock.calls.length;
+
+      mocks.showQuickPick.mockResolvedValueOnce('Cancel');
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'skipOperation' } });
+      await vi.waitFor(() => expect(mocks.showQuickPick).toHaveBeenCalled());
+      expect(mocks.skipInProgressOperation).not.toHaveBeenCalled();
+
+      mocks.showQuickPick.mockResolvedValueOnce({ label: 'Skip Current Commit' });
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'skipOperation' } });
+      await vi.waitFor(() => expect(mocks.skipInProgressOperation).toHaveBeenCalledWith('/repo', 'rebase'));
+      await vi.waitFor(() => expect(mocks.getRepoSnapshot.mock.calls.length).toBeGreaterThan(snapshotCallsBefore));
+      expect(mocks.showQuickPick).toHaveBeenLastCalledWith(
+        expect.any(Array),
+        expect.objectContaining({ ignoreFocusOut: true }),
+      );
+    });
+
+    it('shows no-operation information and invokes no mutation methods', async () => {
+      mocks.getRepoSnapshot.mockResolvedValue(MAIN_AND_FEATURE());
+      await openBoth();
+
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'continueOperation' } });
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'abortOperation' } });
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'skipOperation' } });
+
+      await vi.waitFor(() => expect(mocks.showInformationMessage).toHaveBeenCalledWith(
+        expect.stringMatching(/No in-progress Git operation/),
+      ));
+      expect(mocks.continueInProgressOperation).not.toHaveBeenCalled();
+      expect(mocks.abortInProgressOperation).not.toHaveBeenCalled();
+      expect(mocks.skipInProgressOperation).not.toHaveBeenCalled();
+    });
+
+    it('blocks continue, abort and skip in an untrusted workspace', async () => {
+      mocks.isTrusted = false;
+      const snapshot = { ...MAIN_AND_FEATURE(), inProgressOperation: { kind: 'cherryPick' as const, canSkip: true } };
+      mocks.getRepoSnapshot.mockResolvedValue(snapshot);
+
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'continueOperation' } });
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'abortOperation' } });
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'skipOperation' } });
+
+      await Promise.resolve();
+      expect(mocks.showQuickPick).not.toHaveBeenCalled();
+      expect(mocks.continueInProgressOperation).not.toHaveBeenCalled();
+      expect(mocks.abortInProgressOperation).not.toHaveBeenCalled();
+      expect(mocks.skipInProgressOperation).not.toHaveBeenCalled();
+    });
+  });
 
   describe('Open Local Folder in Explorer', () => {
     it('opens only exact authorized repository and snapshot worktree folders', async () => {
@@ -3023,6 +3143,60 @@ describe('RepoCoordinator', () => {
       mocks.getRepoSnapshot.mockImplementation(async () => snap);
       await openBoth();
     };
+
+    it('shows a merge conflict warning and not an error when refresh detects an in-progress merge', async () => {
+      const snap = trackedSnapshot([tracking('main', true), tracking('feature', false)]);
+      await loadWith(snap);
+      mocks.mergeBranch.mockRejectedValue(new Error('merge conflict'));
+      mocks.getRepoSnapshot.mockResolvedValue({
+        ...snap,
+        inProgressOperation: { kind: 'merge', canSkip: false },
+      });
+      mocks.showErrorMessage.mockClear();
+      mocks.showWarningMessage.mockClear();
+
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'merge', target: 'feature' } });
+
+      await vi.waitFor(() => expect(mocks.showWarningMessage).toHaveBeenCalledWith(
+        'Merge paused due to conflicts. Resolve them in the Source Control view, then use the Timeline banner to Continue or Abort.',
+      ));
+      expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+    });
+
+    it('shows a rebase conflict warning when refresh detects an in-progress rebase', async () => {
+      const snap = trackedSnapshot([tracking('main', true), tracking('feature', false)]);
+      await loadWith(snap);
+      mocks.rebaseOnto.mockRejectedValue(new Error('rebase conflict'));
+      mocks.getRepoSnapshot.mockResolvedValue({
+        ...snap,
+        inProgressOperation: { kind: 'rebase', canSkip: true },
+      });
+      mocks.showWarningMessage.mockResolvedValueOnce('Rebase');
+      mocks.showErrorMessage.mockClear();
+
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'rebase', target: 'feature' } });
+
+      await vi.waitFor(() => expect(mocks.showWarningMessage).toHaveBeenCalledWith(
+        'Rebase paused due to conflicts. Resolve them in the Source Control view, then use the Timeline banner to Continue, Skip, or Abort.',
+      ));
+      expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+    });
+
+    it('shows an exact merge error when refresh finds no in-progress operation', async () => {
+      const snap = trackedSnapshot([tracking('main', true), tracking('feature', false)]);
+      await loadWith(snap);
+      mocks.mergeBranch.mockRejectedValue(new Error('Your local changes would be overwritten'));
+      mocks.getRepoSnapshot.mockResolvedValue(snap);
+      mocks.showErrorMessage.mockClear();
+      mocks.showWarningMessage.mockClear();
+
+      coordinator.handleMessage('sidebar', { type: 'gitAction', payload: { action: 'merge', target: 'feature' } });
+
+      await vi.waitFor(() => expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+        'Merging feature into main failed: Your local changes would be overwritten If Git reported conflicts, resolve them in the Source Control view, then use the Timeline banner to Continue or Abort.',
+      ));
+      expect(mocks.showWarningMessage).not.toHaveBeenCalled();
+    });
 
     it('fetches tracked branches, reloads, and reports which branches were skipped', async () => {
       const snap = trackedSnapshot([tracking('main', true, { upstream: 'origin/main' }), tracking('feature', false)]);
