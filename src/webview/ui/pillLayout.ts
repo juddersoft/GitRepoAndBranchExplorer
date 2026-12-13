@@ -51,3 +51,67 @@ export function computeCheckedOutPillLayout(input: CheckedOutPillLayoutInput): C
     scale: Math.min(1, Math.max(minReadableScale, remainingForPill / pillBaseWidth)),
   };
 }
+
+export interface WorktreePillLayoutInput {
+  rowAvailableWidth: number;
+  prefixWidth: number;
+  branchLabelNaturalWidth: number;
+  trackingWidth: number;
+  fullPillBaseWidth: number;
+  compactPillBaseWidth: number;
+  minReadableScale?: number;
+}
+
+export interface WorktreePillLayout {
+  text: 'WORKTREE' | 'WT';
+  scale: number;
+}
+
+export function computeWorktreePillLayout(input: WorktreePillLayoutInput): WorktreePillLayout {
+  const minReadableScale = Number.isFinite(input.minReadableScale)
+    ? Math.min(1, Math.max(0, input.minReadableScale as number))
+    : MIN_READABLE_PILL_SCALE;
+  const widths = [
+    input.rowAvailableWidth,
+    input.prefixWidth,
+    input.branchLabelNaturalWidth,
+    input.trackingWidth,
+    input.fullPillBaseWidth,
+    input.compactPillBaseWidth,
+  ];
+  if (widths.some((width) => !Number.isFinite(width))
+    || !(input.rowAvailableWidth > 0)
+    || input.prefixWidth < 0
+    || input.branchLabelNaturalWidth < 0
+    || input.trackingWidth < 0
+    || !(input.fullPillBaseWidth > 0)
+    || !(input.compactPillBaseWidth > 0)) {
+    return { text: 'WT', scale: minReadableScale };
+  }
+
+  const fullLayout = computeCheckedOutPillLayout({
+    rowAvailableWidth: input.rowAvailableWidth,
+    prefixWidth: input.prefixWidth,
+    branchLabelNaturalWidth: input.branchLabelNaturalWidth,
+    trackingWidth: input.trackingWidth,
+    pillBaseWidth: input.fullPillBaseWidth,
+    minReadableScale,
+  });
+  if (fullLayout.visible) {
+    return { text: 'WORKTREE', scale: fullLayout.scale };
+  }
+
+  const compactLayout = computeCheckedOutPillLayout({
+    rowAvailableWidth: input.rowAvailableWidth,
+    prefixWidth: input.prefixWidth,
+    branchLabelNaturalWidth: input.branchLabelNaturalWidth,
+    trackingWidth: input.trackingWidth,
+    pillBaseWidth: input.compactPillBaseWidth,
+    minReadableScale,
+  });
+  if (compactLayout.visible) {
+    return { text: 'WT', scale: compactLayout.scale };
+  }
+
+  return { text: 'WT', scale: minReadableScale };
+}

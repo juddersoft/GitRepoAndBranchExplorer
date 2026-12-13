@@ -305,11 +305,54 @@ describe('buildRefMenu: local branches', () => {
 
   it('guards branches checked out in another worktree and links to that worktree', () => {
     const linked = { ...feature, worktreePath: '/worktrees/feature' };
-    const menu = buildRefMenu(snapshot, state(), branchRefTarget(linked));
+    const linkedSnapshot: RepoSnapshot = {
+      ...snapshot,
+      worktrees: [{
+        path: '/worktrees/feature',
+        headHash: D,
+        branchName: 'feature',
+        isDetached: false,
+        isBare: false,
+        isMain: false,
+        isCurrent: false,
+        isLocked: false,
+        isPrunable: false,
+      }],
+    };
+    const menu = buildRefMenu(linkedSnapshot, state({ snapshot: linkedSnapshot }), branchRefTarget(linked));
     expect(item(menu, 'checkout').reason).toBe('Checked out in another worktree');
     expect(item(menu, 'deleteBranch').reason).toBe('Cannot delete a branch checked out in a worktree');
     expect(item(menu, 'openWorktree')).toMatchObject({ enabled: true, label: 'Open Worktree in New Window' });
+    expect(item(menu, 'removeWorktree')).toMatchObject({ enabled: true, label: 'Remove Worktree…' });
     expect(ids(menu)).not.toContain('createWorktree');
+  });
+
+  it('disables branch-level removeWorktree for a main worktree', () => {
+    const linked = { ...feature, worktreePath: 'C:\\repo-feature' };
+    const mainSnapshot: RepoSnapshot = {
+      ...snapshot,
+      worktrees: [{
+        path: 'c:/repo-feature',
+        headHash: D,
+        branchName: 'feature',
+        isDetached: false,
+        isBare: false,
+        isMain: true,
+        isCurrent: false,
+        isLocked: false,
+        isPrunable: false,
+      }],
+    };
+    const menu = buildRefMenu(mainSnapshot, state({ snapshot: mainSnapshot }), branchRefTarget(linked));
+    expect(item(menu, 'removeWorktree')).toMatchObject({
+      enabled: false,
+      reason: 'Cannot remove the main worktree',
+    });
+  });
+
+  it('does not include branch-level removeWorktree for regular local branches', () => {
+    expect(ids(buildRefMenu(snapshot, state(), branchRefTarget(feature))))
+      .not.toContain('removeWorktree');
   });
 
   it('builds guarded worktree menus for main, current and linked worktrees', () => {

@@ -254,6 +254,11 @@ export function buildRefMenu(snapshot: RepoSnapshot, state: ExplorerUiState, tar
 
   const branch = target.branch;
   const hasUpstream = branch?.upstream != null && branch.upstream !== '';
+  const linkedWorktree = isCheckedOutInOtherWorktree
+    ? snapshot.worktrees.find(
+        (worktree) => normalizeRepoKey(worktree.path) === normalizeRepoKey(target.branch?.worktreePath ?? ''),
+      )
+    : undefined;
   const trackedWebReason = firstReason(
     !hasUpstream && 'No upstream branch is configured.',
     branch?.upstreamGone === true && `Upstream ${branch.upstream ?? ''} no longer exists on the remote.`,
@@ -279,7 +284,14 @@ export function buildRefMenu(snapshot: RepoSnapshot, state: ExplorerUiState, tar
     ),
     item('openInExplorer', 'Open Local Folder in Explorer'),
     ...(isCheckedOutInOtherWorktree
-      ? [item('openWorktree', 'Open Worktree in New Window', firstReason(busy))]
+      ? [
+          item('openWorktree', 'Open Worktree in New Window', firstReason(busy)),
+          item(
+            'removeWorktree',
+            'Remove Worktree…',
+            firstReason(busy, linkedWorktree?.isMain && 'Cannot remove the main worktree'),
+          ),
+        ]
       : []),
     SEPARATOR,
     merge,

@@ -1030,7 +1030,7 @@ export class GitService {
     const args = options.createBranch
       ? ['worktree', 'add', '-b', branchName, validatedPath, ...(startPoint === undefined ? [] : [startPoint])]
       : ['worktree', 'add', validatedPath, branchName];
-    await this.runGit(args, repoRoot);
+    await this.runGit(args, repoRoot, { timeoutMs: WORKTREE_GIT_TIMEOUT_MS });
   }
 
   public async removeWorktree(repoRoot: string, worktreePath: string, force = false): Promise<void> {
@@ -1038,6 +1038,7 @@ export class GitService {
     await this.runGit(
       ['worktree', 'remove', ...(force ? ['--force'] : []), validatedPath],
       repoRoot,
+      { timeoutMs: WORKTREE_GIT_TIMEOUT_MS },
     );
   }
 

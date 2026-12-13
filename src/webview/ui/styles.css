@@ -807,14 +807,16 @@ button {
 
 .worktree-badge {
   flex: 0 0 auto;
-  padding: 0 3px;
-  border-radius: 3px;
-  color: var(--vscode-descriptionForeground);
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--vscode-badge-foreground, #ffffff);
   background: var(--vscode-badge-background);
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 13px;
+  letter-spacing: 0.02em;
+  line-height: 11px;
+  text-transform: uppercase;
 }
 
 .worktree-row .tree-label {

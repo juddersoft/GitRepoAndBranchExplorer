@@ -327,7 +327,7 @@ vi.mock('../src/git/repoDiscovery', () => ({
 vi.mock('../src/git/gitGraphInterop', () => ({ findGitGraphExtensionId: () => null, openInGitGraph: vi.fn() }));
 
 import type { RepoCoordinatorHost, SurfaceId, WebviewSurface } from '../src/webview/RepoCoordinator';
-import { RepoCoordinator } from '../src/webview/RepoCoordinator';
+import { GIT_WATCH_GLOB, RepoCoordinator } from '../src/webview/RepoCoordinator';
 
 const sha = (char: string): string => char.repeat(40);
 const indexedSha = (index: number): string => index.toString(16).padStart(40, '0');
@@ -406,6 +406,10 @@ const selection = (fullName: string | null, ref: string | null, pinned: string[]
 });
 
 describe('RepoCoordinator', () => {
+  it('includes worktree metadata in the Git watch glob', () => {
+    expect(GIT_WATCH_GLOB).toContain('worktrees/**');
+  });
+
   let host: RepoCoordinatorHost & {
     setTabPinned: ReturnType<typeof vi.fn>;
     setShowCheckedOutBadge: ReturnType<typeof vi.fn>;
@@ -4272,6 +4276,7 @@ describe('RepoCoordinator', () => {
     mocks.showQuickPick
       .mockResolvedValueOnce({ label: 'Remove Worktree' })
       .mockResolvedValueOnce({ label: 'Force Remove Worktree' });
+    mocks.showErrorMessage.mockClear();
     await openBoth();
 
     coordinator.handleMessage('sidebar', {
@@ -4280,6 +4285,7 @@ describe('RepoCoordinator', () => {
     });
 
     await vi.waitFor(() => expect(mocks.removeWorktree).toHaveBeenCalledTimes(2));
+    expect(mocks.showErrorMessage).not.toHaveBeenCalled();
     expect(mocks.removeWorktree).toHaveBeenNthCalledWith(1, '/repo', linkedPath, false);
     expect(mocks.removeWorktree).toHaveBeenNthCalledWith(2, '/repo', linkedPath, true);
     expect(mocks.showQuickPick).toHaveBeenNthCalledWith(
@@ -4287,6 +4293,44 @@ describe('RepoCoordinator', () => {
       [{ label: 'Force Remove Worktree' }, { label: 'Cancel' }],
       expect.objectContaining({ title: 'Force Remove Worktree "feature"' }),
     );
+  });
+
+  it('surfaces a non-dirty worktree removal failure without showing the force prompt', async () => {
+    const linkedPath = '/repos/permission-denied';
+    mocks.getRepoSnapshot.mockResolvedValue({
+      ...MAIN_AND_FEATURE(),
+      worktrees: [
+        {
+          path: '/repo', headHash: sha('a'), branchName: 'main', isDetached: false, isBare: false,
+          isMain: true, isCurrent: true, isLocked: false, isPrunable: false,
+        },
+        {
+          path: linkedPath, headHash: sha('c'), branchName: 'feature-denied', isDetached: false, isBare: false,
+          isMain: false, isCurrent: false, isLocked: false, isPrunable: false,
+        },
+      ],
+    });
+    mocks.removeWorktree.mockRejectedValueOnce(new GitExecutionError(
+      'permission denied',
+      'COMMAND_FAILED',
+      128,
+      'fatal: permission denied while removing worktree',
+    ));
+    mocks.showQuickPick.mockResolvedValueOnce({ label: 'Remove Worktree' });
+    mocks.showErrorMessage.mockClear();
+    await openBoth();
+
+    coordinator.handleMessage('sidebar', {
+      type: 'gitAction',
+      payload: { action: 'removeWorktree', target: linkedPath },
+    });
+
+    await vi.waitFor(() => expect(mocks.showErrorMessage).toHaveBeenCalled());
+    expect(mocks.removeWorktree).toHaveBeenCalledTimes(1);
+    expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+      expect.stringContaining('Removing worktree feature-denied failed'),
+    );
+    expect(mocks.showQuickPick).toHaveBeenCalledTimes(1);
   });
 
   it('rejects clone requests in untrusted workspaces', async () => {

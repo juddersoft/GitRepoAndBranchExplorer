@@ -119,6 +119,11 @@ function runRefMenuAction(id: MenuActionId, target: RefTarget): void {
         postGitAction('openWorktree', target.branch.worktreePath);
       }
       break;
+    case 'removeWorktree':
+      if (target.branch?.worktreePath) {
+        postGitAction('removeWorktree', target.branch.worktreePath);
+      }
+      break;
     case 'openInExplorer':
       if (target.kind === 'local') {
         const folderPath = target.worktreePath || state.snapshot?.repoRoot || state.activeRepoRoot;

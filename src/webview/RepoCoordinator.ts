@@ -54,7 +54,7 @@ import { extractShortRemoteBranchName } from './ui/branchCreateModel';
 import type { CreateWorktreeDialogPayload } from './ui/worktreeCreateModel';
 
 /** Git metadata whose changes mean branches, HEAD or remote refs moved outside this panel. */
-export const GIT_WATCH_GLOB = '.git/{HEAD,FETCH_HEAD,ORIG_HEAD,MERGE_HEAD,CHERRY_PICK_HEAD,REVERT_HEAD,packed-refs,refs/**,rebase-merge/**,rebase-apply/**}';
+export const GIT_WATCH_GLOB = '.git/{HEAD,FETCH_HEAD,ORIG_HEAD,MERGE_HEAD,CHERRY_PICK_HEAD,REVERT_HEAD,packed-refs,refs/**,rebase-merge/**,rebase-apply/**,worktrees/**}';
 export const GIT_WATCH_DEBOUNCE_MS = 400;
 export const WORKSPACE_TRUST_ERROR_MESSAGE =
   'Trust this workspace in VS Code before using Git Repo & Branch Explorer. Git commands are disabled in untrusted workspaces.';
@@ -2998,12 +2998,18 @@ export class RepoCoordinator implements vscode.Disposable {
       (error) => {
         removalError = error;
       },
+      true,
     );
+    if (removed) {
+      return;
+    }
     if (
-      removed ||
       !(removalError instanceof GitExecutionError) ||
       !/(modified|untracked|locked|contains modified or untracked files)/i.test(removalError.stderr)
     ) {
+      void vscode.window.showErrorMessage(
+        `Removing worktree ${branchLabel} failed: ${describeError(removalError)}`,
+      );
       return;
     }
     const forceChoice = await vscode.window.showQuickPick(

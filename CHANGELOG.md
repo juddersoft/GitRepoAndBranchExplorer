@@ -3,6 +3,16 @@
 All notable changes to **Git Repo & Branch Explorer** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.10.1] - 2026-12-13
+
+### Added
+- Added responsive branch worktree badges: `WORKTREE` matches the `Checked Out` badge's sizing, scales down to preserve the full branch name, switches to `WT` at minimum scale instead of disappearing, and only allows branch-name truncation as the final fallback.
+- Added **Remove Worktree…** directly to the right-click context menu of local branches checked out in a linked worktree, in addition to the existing Worktrees section menu.
+
+### Fixed
+- Suppressed the distracting error notification when attempting to remove a worktree with modified or untracked files, transitioning cleanly to the silent **Force Remove Worktree** prompt (while still surfacing error notifications for genuine non-dirty failures).
+- Increased the Git timeout for worktree creation and removal to 120 seconds (`WORKTREE_GIT_TIMEOUT_MS`) and added `.git/worktrees/**` to the repository file watcher so large worktree deletions no longer falsely time out after 15 seconds or leave stale worktree entries/badges in the sidebar.
+
 ## [1.10.0] - 2026-12-11
 
 ### Added

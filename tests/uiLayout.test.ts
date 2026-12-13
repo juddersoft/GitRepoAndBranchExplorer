@@ -6,7 +6,7 @@ import {
   resolveColumnWidths,
   sanitizeStoredColumnWidths,
 } from '../src/webview/ui/columnResize';
-import { computeCheckedOutPillLayout, MIN_READABLE_PILL_SCALE } from '../src/webview/ui/pillLayout';
+import { computeCheckedOutPillLayout, computeWorktreePillLayout, MIN_READABLE_PILL_SCALE } from '../src/webview/ui/pillLayout';
 import {
   buildLazyGroupChildren,
   getRepoNodeKeyboardAction,
@@ -146,6 +146,52 @@ describe('computeCheckedOutPillLayout', () => {
   it('hides whenever fixed content consumes all available row width', () => {
     expect(computeCheckedOutPillLayout({ ...base, rowAvailableWidth: 190 })).toEqual({ visible: false, scale: 0 });
     expect(computeCheckedOutPillLayout({ ...base, rowAvailableWidth: 189 })).toEqual({ visible: false, scale: 0 });
+  });
+});
+
+describe('computeWorktreePillLayout', () => {
+  const base = {
+    prefixWidth: 40,
+    branchLabelNaturalWidth: 100,
+    trackingWidth: 50,
+    fullPillBaseWidth: 60,
+    compactPillBaseWidth: 20,
+  };
+  const layout = (rowAvailableWidth: number) => computeWorktreePillLayout({
+    ...base,
+    rowAvailableWidth,
+  });
+
+  it('uses the full WORKTREE label with ample space', () => {
+    expect(layout(260)).toEqual({ text: 'WORKTREE', scale: 1 });
+  });
+
+  it('scales WORKTREE proportionally in mid-width space', () => {
+    const result = layout(190 + 54);
+    expect(result.text).toBe('WORKTREE');
+    expect(result.scale).toBeCloseTo(0.9);
+    expect(result.scale).toBeGreaterThanOrEqual(MIN_READABLE_PILL_SCALE);
+    expect(result.scale).toBeLessThan(1);
+  });
+
+  it('switches below the WORKTREE minimum to WT at a readable scale', () => {
+    expect(layout(190 + 60 * MIN_READABLE_PILL_SCALE - 1)).toEqual({ text: 'WT', scale: 1 });
+    expect(layout(190 + 18)).toEqual({ text: 'WT', scale: 0.9 });
+  });
+
+  it('keeps WT visible at the minimum scale when it cannot otherwise fit', () => {
+    expect(layout(190 + 10)).toEqual({ text: 'WT', scale: MIN_READABLE_PILL_SCALE });
+  });
+
+  it('returns a safe WT fallback for invalid or degenerate widths', () => {
+    for (const rowAvailableWidth of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(computeWorktreePillLayout({ ...base, rowAvailableWidth }))
+        .toEqual({ text: 'WT', scale: MIN_READABLE_PILL_SCALE });
+    }
+    expect(computeWorktreePillLayout({ ...base, rowAvailableWidth: 250, fullPillBaseWidth: 0 }))
+      .toEqual({ text: 'WT', scale: MIN_READABLE_PILL_SCALE });
+    expect(computeWorktreePillLayout({ ...base, rowAvailableWidth: 250, compactPillBaseWidth: -1 }))
+      .toEqual({ text: 'WT', scale: MIN_READABLE_PILL_SCALE });
   });
 });
 

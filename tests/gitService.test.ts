@@ -1197,6 +1197,11 @@ describe('GitService operations (fake runner)', () => {
       ['worktree', 'add', path.join(ROOT, 'release-worktree'), 'release'],
       ['worktree', 'remove', '--force', path.join(ROOT, 'release-worktree')],
     ]);
+    expect(calls.map((call) => call.timeoutMs)).toEqual([
+      WORKTREE_GIT_TIMEOUT_MS,
+      WORKTREE_GIT_TIMEOUT_MS,
+      WORKTREE_GIT_TIMEOUT_MS,
+    ]);
     await expect(service.addWorktree(ROOT, '--option', { branchName: 'main' })).rejects.toThrow(/path/i);
   });
 

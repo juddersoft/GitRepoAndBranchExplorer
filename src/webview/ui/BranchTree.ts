@@ -2,7 +2,7 @@ import type { BranchInfo, RemoteGroup, RepoSnapshot, StashInfo, TagInfo, Worktre
 import type { TrackingIndicatorOrder } from '../../types/messages';
 import { buildBranchFolderTree, type BranchTreeNode } from './branchFolderTree';
 import { button, createSearchBox, el, icon, type IconName, rebuildPreservingFocus } from './dom';
-import { computeCheckedOutPillLayout, MIN_READABLE_PILL_SCALE } from './pillLayout';
+import { computeCheckedOutPillLayout, computeWorktreePillLayout, MIN_READABLE_PILL_SCALE } from './pillLayout';
 import type { ExplorerUiState, RefTarget, TrackingSummary } from './state';
 import {
   branchRefTarget,
@@ -94,7 +94,8 @@ function pixels(value: string): number {
 function naturalTextWidth(label: HTMLElement): number {
   const range = document.createRange();
   range.selectNodeContents(label);
-  return Math.max(range.getBoundingClientRect().width, label.scrollWidth);
+  const rangeWidth = range.getBoundingClientRect().width;
+  return rangeWidth > 0 ? rangeWidth : label.scrollWidth;
 }
 
 function clearBadgeScale(badge: HTMLElement): void {
@@ -394,6 +395,83 @@ export class BranchTree {
       if (isTruncated()) {
         badge.classList.add('checked-out-badge-hidden');
         clearBadgeScale(badge);
+      }
+    }
+
+    for (const badge of Array.from(this.treeEl.querySelectorAll<HTMLElement>('.worktree-badge'))) {
+      const row = badge.parentElement;
+      const label = row?.querySelector<HTMLElement>('.tree-label');
+      if (!row || !label || row.clientWidth === 0) {
+        continue;
+      }
+      clearBadgeScale(badge);
+
+      const rowStyle = getComputedStyle(row);
+      const columnGap = rowStyle.columnGap === 'normal' ? rowStyle.gap : rowStyle.columnGap;
+      const gap = pixels(columnGap);
+      const visibleChildren = Array.from(row.children).filter(
+        (child): child is HTMLElement => child instanceof HTMLElement && getComputedStyle(child).display !== 'none',
+      );
+      const labelIndex = visibleChildren.indexOf(label);
+      const badgeIndex = visibleChildren.indexOf(badge);
+      const prefixWidth = labelIndex > 0
+        ? visibleChildren.slice(0, labelIndex).reduce((sum, child) => sum + child.getBoundingClientRect().width, 0)
+        : 0;
+      const trailingWidth = badgeIndex >= 0
+        ? visibleChildren.slice(badgeIndex + 1).reduce((sum, child) => sum + child.getBoundingClientRect().width, 0)
+        : 0;
+      const gapWidth = gap * Math.max(0, visibleChildren.length - 1);
+      const naturalLabelWidth = Math.ceil(naturalTextWidth(label)) + 2;
+
+      badge.textContent = 'WORKTREE';
+      clearBadgeScale(badge);
+      const fullPillBaseWidth = badge.getBoundingClientRect().width;
+      badge.textContent = 'WT';
+      clearBadgeScale(badge);
+      const compactPillBaseWidth = badge.getBoundingClientRect().width;
+
+      const layout = computeWorktreePillLayout({
+        rowAvailableWidth: row.clientWidth - pixels(rowStyle.paddingLeft) - pixels(rowStyle.paddingRight),
+        prefixWidth,
+        branchLabelNaturalWidth: naturalLabelWidth,
+        trackingWidth: trailingWidth + gapWidth + 2,
+        fullPillBaseWidth,
+        compactPillBaseWidth,
+      });
+      badge.textContent = layout.text;
+      applyBadgeScale(badge, layout.scale);
+
+      const isTruncated = () => label.scrollWidth > label.clientWidth + 0.5 || label.clientWidth + 0.5 < naturalLabelWidth;
+      let scale = layout.scale;
+      if (badge.textContent === 'WORKTREE') {
+        while (isTruncated() && scale > MIN_READABLE_PILL_SCALE) {
+          scale = Math.max(MIN_READABLE_PILL_SCALE, scale - 0.04);
+          applyBadgeScale(badge, scale);
+        }
+        if (isTruncated()) {
+          badge.textContent = 'WT';
+          const compactLayout = computeCheckedOutPillLayout({
+            rowAvailableWidth: row.clientWidth - pixels(rowStyle.paddingLeft) - pixels(rowStyle.paddingRight),
+            prefixWidth,
+            branchLabelNaturalWidth: naturalLabelWidth,
+            trackingWidth: trailingWidth + gapWidth + 2,
+            pillBaseWidth: compactPillBaseWidth,
+            minReadableScale: MIN_READABLE_PILL_SCALE,
+          });
+          scale = compactLayout.visible
+            ? Math.min(1, Math.max(MIN_READABLE_PILL_SCALE, compactLayout.scale))
+            : MIN_READABLE_PILL_SCALE;
+          applyBadgeScale(badge, scale);
+          while (isTruncated() && scale > MIN_READABLE_PILL_SCALE) {
+            scale = Math.max(MIN_READABLE_PILL_SCALE, scale - 0.04);
+            applyBadgeScale(badge, scale);
+          }
+        }
+      } else {
+        while (isTruncated() && scale > MIN_READABLE_PILL_SCALE) {
+          scale = Math.max(MIN_READABLE_PILL_SCALE, scale - 0.04);
+          applyBadgeScale(badge, scale);
+        }
       }
     }
   }
