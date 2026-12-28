@@ -1268,9 +1268,23 @@ export class GitService {
     await this.runGit(['pull'], repoRoot, { timeoutMs: NETWORK_GIT_TIMEOUT_MS });
   }
 
-  public async pushCurrentBranch(repoRoot: string, branchName: string, hasUpstream: boolean): Promise<void> {
+  public async pushCurrentBranch(
+    repoRoot: string,
+    branchName: string,
+    hasUpstream: boolean,
+    options?: { forceWithLease?: boolean },
+  ): Promise<void> {
     const ref = validateGitRef(branchName);
-    const args = hasUpstream ? ['push'] : ['push', '-u', '--', 'origin', `refs/heads/${ref}:refs/heads/${ref}`];
+    const args = hasUpstream
+      ? ['push', ...(options?.forceWithLease ? ['--force-with-lease'] : [])]
+      : [
+          'push',
+          ...(options?.forceWithLease ? ['--force-with-lease'] : []),
+          '-u',
+          '--',
+          'origin',
+          `refs/heads/${ref}:refs/heads/${ref}`,
+        ];
     await this.runGit(args, repoRoot, { timeoutMs: NETWORK_GIT_TIMEOUT_MS });
   }
 
@@ -1280,6 +1294,7 @@ export class GitService {
     localBranchName: string,
     remoteBranchName: string,
     setUpstream: boolean,
+    options?: { forceWithLease?: boolean },
   ): Promise<void> {
     const remote = validateGitRef(remoteName);
     const local = validateGitRef(localBranchName);
@@ -1287,6 +1302,7 @@ export class GitService {
     await this.runGit(
       [
         'push',
+        ...(options?.forceWithLease ? ['--force-with-lease'] : []),
         ...(setUpstream ? ['-u'] : []),
         '--',
         remote,

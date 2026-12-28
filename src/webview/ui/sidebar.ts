@@ -142,6 +142,7 @@ function runRefMenuAction(id: MenuActionId, target: RefTarget): void {
       break;
     case 'push':
     case 'pushAndOpenPr':
+    case 'forcePushWithLease':
     case 'createPrInBrowser':
     case 'openBranchInBrowser':
       postGitAction(id, target.name);
@@ -175,6 +176,7 @@ function runRepoMenuAction(id: MenuActionId, repoRoot: string): void {
     case 'pull':
     case 'push':
     case 'pushAndOpenPr':
+    case 'forcePushWithLease':
     case 'createPrInBrowser':
     case 'openRepoInBrowser':
     case 'publishRepository':

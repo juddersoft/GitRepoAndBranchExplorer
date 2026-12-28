@@ -21,6 +21,7 @@ export type GitAction =
   | 'pull'
   | 'push'
   | 'pushAndOpenPr'
+  | 'forcePushWithLease'
   | 'openRepoInBrowser'
   | 'openBranchInBrowser'
   | 'openCommitInBrowser'
@@ -63,6 +64,7 @@ export const GIT_ACTION_LABELS: Readonly<Record<GitAction, string>> = {
   pull: 'Pull',
   push: 'Push',
   pushAndOpenPr: 'Push and Open PR in Browser',
+  forcePushWithLease: 'Force Push (--force-with-lease)',
   openRepoInBrowser: 'Open Repository in Browser',
   openBranchInBrowser: 'Open Branch in Browser',
   openCommitInBrowser: 'Open Commit in Browser',
@@ -109,6 +111,7 @@ export const GIT_ACTION_TARGETS: Readonly<Record<GitAction, GitActionTargetKind>
   pull: 'none',
   push: 'optionalRef',
   pushAndOpenPr: 'optionalRef',
+  forcePushWithLease: 'optionalRef',
   openRepoInBrowser: 'none',
   openBranchInBrowser: 'ref',
   openCommitInBrowser: 'commit',
@@ -430,7 +433,12 @@ function isValidGitActionPayload(payload: Record<string, unknown> | null): boole
     case 'none':
       return target === undefined;
     case 'optionalRef':
-      return target === undefined || isSafeRefArgument(target);
+      if (target === undefined) {
+        return true;
+      }
+      return action === 'forcePushWithLease'
+        ? isSafeStrictRefArgument(target)
+        : isSafeRefArgument(target);
     case 'ref':
       return action === 'deleteTag' || action === 'pushTag'
         ? isSafeStrictRefArgument(target)

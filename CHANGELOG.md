@@ -3,6 +3,11 @@
 All notable changes to **Git Repo & Branch Explorer** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.11.0] - 2026-12-17
+
+### Added
+- Added **Safe Force Push (`--force-with-lease`)** for tracked local branches, with explicit local-to-remote branch refspecs, default-branch protection, and a silent QuickPick confirmation that explains the remote-history rewrite and lease safeguard.
+
 ## [1.10.1] - 2026-12-13
 
 ### Added

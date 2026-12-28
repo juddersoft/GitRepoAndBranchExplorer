@@ -3255,6 +3255,108 @@ describe('RepoCoordinator', () => {
       remoteGroups: remotes.map((remoteName) => ({ remoteName, branches: [] })),
     });
 
+    it('force pushes a tracked non-default branch with lease after silent confirmation', async () => {
+      const renamed = {
+        ...branch('feature/local', false),
+        upstream: 'origin/feature/remote',
+      };
+      const snap: RepoSnapshot = {
+        ...snapshotWith([branch('main', true), renamed]),
+        remoteGroups: [{
+          remoteName: 'origin',
+          branches: [],
+          defaultBranch: 'main',
+          url: 'git@github.com:owner/repo.git',
+        }],
+      };
+      mocks.getRepoSnapshot.mockResolvedValue(snap);
+      mocks.showQuickPick.mockResolvedValueOnce({
+        label: '$(warning) Force Push to origin/feature/remote (--force-with-lease)',
+      });
+      await openBoth();
+
+      coordinator.handleMessage('sidebar', {
+        type: 'gitAction',
+        payload: { action: 'forcePushWithLease', target: 'feature/local' },
+      });
+
+      await vi.waitFor(() => expect(mocks.pushToRemoteBranch).toHaveBeenCalledWith(
+        '/repo',
+        'origin',
+        'feature/local',
+        'feature/remote',
+        false,
+        { forceWithLease: true },
+      ));
+      expect(mocks.showQuickPick).toHaveBeenCalledWith(
+        [
+          {
+            label: '$(warning) Force Push to origin/feature/remote (--force-with-lease)',
+            detail: expect.stringContaining('Git will safely abort if new commits exist on the remote that you have not fetched.'),
+          },
+          { label: '$(close) Cancel' },
+        ],
+        {
+          title: 'Force Push "feature/local" (--force-with-lease)',
+          placeHolder: 'Rewrite remote history on origin/feature/remote?',
+          ignoreFocusOut: true,
+        },
+      );
+      expect(mocks.showInformationMessage).toHaveBeenCalledWith(
+        'Force pushed "feature/local" to origin/feature/remote (--force-with-lease).',
+      );
+    });
+
+    it('does not force push without confirmation or for the remote default branch', async () => {
+      const feature = { ...branch('feature', true), upstream: 'origin/feature' };
+      mocks.getRepoSnapshot.mockResolvedValue(snapshotWith([feature]));
+      mocks.showQuickPick.mockResolvedValueOnce({ label: '$(close) Cancel' });
+      await openBoth();
+      coordinator.handleMessage('sidebar', {
+        type: 'gitAction',
+        payload: { action: 'forcePushWithLease' },
+      });
+      await vi.waitFor(() => expect(mocks.showQuickPick).toHaveBeenCalled());
+      expect(mocks.pushToRemoteBranch).not.toHaveBeenCalled();
+
+      vi.clearAllMocks();
+      const main = { ...branch('main', true), upstream: 'origin/main' };
+      mocks.getRepoSnapshot.mockResolvedValue({
+        ...snapshotWith([main]),
+        remoteGroups: [{ remoteName: 'origin', branches: [], defaultBranch: 'main' }],
+      });
+      coordinator.handleMessage('sidebar', { type: 'requestRefresh' });
+      await vi.waitFor(() => expect(sidebar.ofType('repoSnapshot').length).toBeGreaterThan(1));
+      coordinator.handleMessage('sidebar', {
+        type: 'gitAction',
+        payload: { action: 'forcePushWithLease' },
+      });
+      await vi.waitFor(() => expect(mocks.showWarningMessage).toHaveBeenCalledWith(
+        'Force push is disabled on the default branch (main).',
+      ));
+      expect(mocks.showQuickPick).not.toHaveBeenCalled();
+      expect(mocks.pushToRemoteBranch).not.toHaveBeenCalled();
+    });
+
+    it('requires an active upstream before force pushing', async () => {
+      const gone = {
+        ...branch('feature', true),
+        upstream: 'origin/feature',
+        upstreamGone: true,
+      };
+      mocks.getRepoSnapshot.mockResolvedValue(snapshotWith([gone]));
+      await openBoth();
+      coordinator.handleMessage('sidebar', {
+        type: 'gitAction',
+        payload: { action: 'forcePushWithLease' },
+      });
+      await vi.waitFor(() => expect(mocks.showInformationMessage).toHaveBeenCalledWith(
+        'Force push requires an active upstream branch. Use Push / Publish Branch to configure one first.',
+      ));
+      expect(mocks.showQuickPick).not.toHaveBeenCalled();
+      expect(mocks.pushToRemoteBranch).not.toHaveBeenCalled();
+    });
+
     it('creates and tracks a remote branch for an unpushed branch', async () => {
       const snap = snapshotWith([{ ...branch('feature/new', true), upstream: null }]);
       mocks.getRepoSnapshot.mockResolvedValue(snap);

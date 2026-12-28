@@ -146,7 +146,7 @@ describe('gitAction validation', () => {
     ))).toBe(false);
   });
 
-  it.each(['fetch', 'fetchTracked', 'pull', 'push', 'pushAndOpenPr', 'createPrInBrowser', 'openRepoInBrowser', 'createBranch', 'publishRepository'] as GitAction[])('accepts %s without a target', (action) => {
+  it.each(['fetch', 'fetchTracked', 'pull', 'push', 'pushAndOpenPr', 'forcePushWithLease', 'createPrInBrowser', 'openRepoInBrowser', 'createBranch', 'publishRepository'] as GitAction[])('accepts %s without a target', (action) => {
     expect(isWebviewToExtensionMessage(gitAction({ action }))).toBe(true);
   });
 
@@ -154,7 +154,7 @@ describe('gitAction validation', () => {
     expect(isWebviewToExtensionMessage(gitAction({ action, target: 'main' }))).toBe(false);
   });
 
-  it.each(['push', 'pushAndOpenPr', 'createPrInBrowser'] as GitAction[])('accepts an optional safe ref for %s', (action) => {
+  it.each(['push', 'pushAndOpenPr', 'forcePushWithLease', 'createPrInBrowser'] as GitAction[])('accepts an optional safe ref for %s', (action) => {
     expect(isWebviewToExtensionMessage(gitAction({ action }))).toBe(true);
     expect(isWebviewToExtensionMessage(gitAction({ action, target: 'feature/x' }))).toBe(true);
     expect(isWebviewToExtensionMessage(gitAction({ action, target: '--force' }))).toBe(false);

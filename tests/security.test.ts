@@ -456,6 +456,39 @@ describe('static webview sink and Git spawning audit', () => {
   });
 });
 
+describe('Phase 23 force-with-lease IPC security', () => {
+  it('accepts targetless and targeted force-with-lease git actions', () => {
+    expect(isWebviewToExtensionMessage({
+      type: 'gitAction',
+      payload: { action: 'forcePushWithLease' },
+    })).toBe(true);
+    expect(isWebviewToExtensionMessage({
+      type: 'gitAction',
+      payload: { action: 'forcePushWithLease', target: 'feature/my-branch' },
+    })).toBe(true);
+  });
+
+  it('rejects option injection, unsafe ref syntax and unknown payload fields', () => {
+    for (const target of [
+      '--force',
+      '-f',
+      'main..HEAD',
+      'feature@{0}',
+      '../secret',
+      'feature\\evil',
+    ]) {
+      expect(isWebviewToExtensionMessage({
+        type: 'gitAction',
+        payload: { action: 'forcePushWithLease', target },
+      }), target).toBe(false);
+    }
+    expect(isWebviewToExtensionMessage({
+      type: 'gitAction',
+      payload: { action: 'forcePushWithLease', target: 'feature/my-branch', extra: true },
+    })).toBe(false);
+  });
+});
+
 describe('isValidWebviewMessage rejects hostile payloads', () => {
   afterEach(() => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();

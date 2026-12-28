@@ -183,7 +183,7 @@ describe('buildRefMenu: local branches', () => {
   it('offers the full branch menu', () => {
     expect(ids(buildRefMenu(snapshot, state(), branchRefTarget(feature)))).toEqual([
       'checkout', 'openInExplorer', 'merge', 'rebase', 'compareWithCurrent', 'compareWithOther', 'resetMixed', 'resetHard',
-      'pull', 'push', 'pushAndOpenPr', 'fetch', 'createPrInBrowser', 'openBranchInBrowser',
+      'pull', 'push', 'pushAndOpenPr', 'forcePushWithLease', 'fetch', 'createPrInBrowser', 'openBranchInBrowser',
       'createBranchHere', 'createWorktree', 'stashChanges', 'renameBranch', 'untrackBranch', 'isolate', 'deleteBranch',
     ]);
   });
@@ -218,6 +218,43 @@ describe('buildRefMenu: local branches', () => {
     expect(item(featureMenu, 'pushAndOpenPr').enabled).toBe(true);
   });
 
+  it('only enables safe force push for a tracked non-default local branch', () => {
+    const trackedFeature = { ...feature, upstream: 'origin/feature' };
+    const defaultSnapshot: RepoSnapshot = {
+      ...snapshot,
+      localBranches: [main, trackedFeature, release],
+      remoteGroups: [{ remoteName: 'origin', branches: [originFeature], defaultBranch: 'main' }],
+    };
+    const stateForDefaultSnapshot = state({ snapshot: defaultSnapshot });
+    expect(item(
+      buildRefMenu(defaultSnapshot, stateForDefaultSnapshot, branchRefTarget(trackedFeature)),
+      'forcePushWithLease',
+    )).toMatchObject({ enabled: true });
+    expect(item(
+      buildRefMenu(defaultSnapshot, stateForDefaultSnapshot, branchRefTarget(main)),
+      'forcePushWithLease',
+    )).toMatchObject({
+      enabled: false,
+      reason: 'Force push is disabled on the default branch (main).',
+    });
+    expect(item(
+      buildRefMenu(snapshot, state(), branchRefTarget(feature)),
+      'forcePushWithLease',
+    )).toMatchObject({
+      enabled: false,
+      reason: 'No upstream branch is configured.',
+    });
+    const gone = { ...trackedFeature, upstreamGone: true };
+    const goneSnapshot = { ...defaultSnapshot, localBranches: [main, gone, release] };
+    expect(item(
+      buildRefMenu(goneSnapshot, state({ snapshot: goneSnapshot }), branchRefTarget(gone)),
+      'forcePushWithLease',
+    )).toMatchObject({
+      enabled: false,
+      reason: 'The upstream branch has been deleted on the remote.',
+    });
+  });
+
   it('only enables Stash Changes on the checked-out local branch', () => {
     const currentMenu = buildRefMenu(snapshot, state(), branchRefTarget(main));
     expect(item(currentMenu, 'stashChanges')).toMatchObject({ enabled: true, label: 'Stash Changes...' });
@@ -246,8 +283,8 @@ describe('buildRefMenu: local branches', () => {
       expect(item(menu, id).enabled, id).toBe(false);
     }
     expect(enabled(menu)).toEqual([
-      'openInExplorer', 'compareWithOther', 'resetMixed', 'resetHard', 'pull', 'push', 'fetch', 'createBranchHere',
-      'stashChanges', 'renameBranch', 'untrackBranch', 'isolate',
+      'openInExplorer', 'compareWithOther', 'resetMixed', 'resetHard', 'pull', 'push', 'forcePushWithLease',
+      'fetch', 'createBranchHere', 'stashChanges', 'renameBranch', 'untrackBranch', 'isolate',
     ]);
   });
 
@@ -700,11 +737,12 @@ describe('buildRepoMenu', () => {
   it('offers only repository-scoped actions', () => {
     const menu = menuFor(snapshot);
     expect(ids(menu)).toEqual([
-      'fetchTracked', 'pull', 'push', 'pushAndOpenPr', 'createPrInBrowser', 'openRepoInBrowser', 'openInExplorer',
+      'fetchTracked', 'pull', 'push', 'pushAndOpenPr', 'forcePushWithLease', 'createPrInBrowser', 'openRepoInBrowser', 'openInExplorer',
       'newBranch', 'createWorktree', 'stashChanges', 'applyPatch', 'refresh',
     ]);
     expect(enabled(menu)).toEqual([
-      'fetchTracked', 'pull', 'push', 'openInExplorer', 'newBranch', 'createWorktree', 'stashChanges', 'applyPatch', 'refresh',
+      'fetchTracked', 'pull', 'push', 'forcePushWithLease', 'openInExplorer', 'newBranch', 'createWorktree',
+      'stashChanges', 'applyPatch', 'refresh',
     ]);
     expect(ids(menu).indexOf('applyPatch')).toBe(ids(menu).indexOf('stashChanges') + 1);
     expect(item(menu, 'push').label).toBe('Push');
@@ -773,6 +811,10 @@ describe('buildRepoMenu', () => {
     expect(item(menu, 'pushAndOpenPr')).toMatchObject({
       enabled: false,
       reason: 'Cannot create a pull request from the default branch (main).',
+    });
+    expect(item(menu, 'forcePushWithLease')).toMatchObject({
+      enabled: false,
+      reason: 'Force push is disabled on the default branch (main).',
     });
   });
 

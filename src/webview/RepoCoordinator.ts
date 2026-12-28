@@ -2197,6 +2197,9 @@ export class RepoCoordinator implements vscode.Disposable {
       case 'pushAndOpenPr':
         await this.handlePush(target, true);
         break;
+      case 'forcePushWithLease':
+        await this.handleForcePushWithLease(target);
+        break;
       case 'openRepoInBrowser':
         await this.handleOpenRepoInBrowser();
         break;
@@ -4069,6 +4072,101 @@ export class RepoCoordinator implements vscode.Disposable {
       return;
     }
     await this.handlePostPushPr(pushed, openPrAfterPush);
+  }
+
+  private async handleForcePushWithLease(targetBranchName?: string): Promise<void> {
+    if (!vscode.workspace.isTrusted) {
+      void vscode.window.showWarningMessage(WORKSPACE_TRUST_ERROR_MESSAGE);
+      return;
+    }
+    const snapshot = this.lastSnapshot;
+    if (!snapshot) {
+      return;
+    }
+    if (targetBranchName === undefined && snapshot.isDetachedHead) {
+      void vscode.window.showWarningMessage('Cannot force push while HEAD is detached.');
+      return;
+    }
+
+    const branch = targetBranchName === undefined
+      ? snapshot.localBranches.find((candidate) => candidate.isCurrent)
+      : snapshot.localBranches.find((candidate) => candidate.name === targetBranchName);
+    if (!branch) {
+      void vscode.window.showWarningMessage(
+        targetBranchName === undefined
+          ? 'Check out a branch before force pushing.'
+          : `"${targetBranchName}" is not a local branch in this repository.`,
+      );
+      return;
+    }
+    if (!branch.upstream || branch.upstreamGone) {
+      void vscode.window.showInformationMessage(
+        'Force push requires an active upstream branch. Use Push / Publish Branch to configure one first.',
+      );
+      return;
+    }
+
+    const remoteNames = this.getRemoteNames(snapshot);
+    const upstream = parseUpstreamRef(branch.upstream, remoteNames);
+    if (upstream === null) {
+      void vscode.window.showWarningMessage(
+        `The upstream "${branch.upstream}" could not be matched to a configured remote.`,
+      );
+      return;
+    }
+
+    const remoteGroup = snapshot.remoteGroups.find((group) => group.remoteName === upstream.remoteName);
+    if (remoteGroup?.defaultBranch !== undefined && remoteGroup.defaultBranch === upstream.remoteBranch) {
+      void vscode.window.showWarningMessage(
+        'Force push is disabled on the default branch (' + remoteGroup.defaultBranch + ').',
+      );
+      return;
+    }
+
+    const confirmLabel = '$(warning) Force Push to '
+      + upstream.remoteName
+      + '/'
+      + upstream.remoteBranch
+      + ' (--force-with-lease)';
+    const remoteUrlDetail = remoteGroup?.url ? ` Remote: ${remoteGroup.url}.` : '';
+    const confirmation = await vscode.window.showQuickPick(
+      [
+        {
+          label: confirmLabel,
+          detail:
+            `This will rewrite remote history on ${upstream.remoteName}/${upstream.remoteBranch}.`
+            + remoteUrlDetail
+            + ' Git will safely abort if new commits exist on the remote that you have not fetched.',
+        },
+        { label: '$(close) Cancel' },
+      ],
+      {
+        title: 'Force Push "' + branch.name + '" (--force-with-lease)',
+        placeHolder: 'Rewrite remote history on ' + upstream.remoteName + '/' + upstream.remoteBranch + '?',
+        ignoreFocusOut: true,
+      },
+    );
+    if (confirmation?.label !== confirmLabel) {
+      return;
+    }
+
+    const succeeded = await this.runGitOperation(
+      'Force pushing ' + branch.name + ' (--force-with-lease)…',
+      (root) => this.gitService.pushToRemoteBranch(
+        root,
+        upstream.remoteName,
+        branch.name,
+        upstream.remoteBranch,
+        false,
+        { forceWithLease: true },
+      ),
+    );
+    if (succeeded) {
+      void vscode.window.showInformationMessage(
+        'Force pushed "' + branch.name + '" to ' + upstream.remoteName + '/' + upstream.remoteBranch
+        + ' (--force-with-lease).',
+      );
+    }
   }
 
   private async pickRemoteName(snapshot: RepoSnapshot): Promise<string | null> {

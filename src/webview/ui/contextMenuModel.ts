@@ -14,6 +14,7 @@ export type MenuActionId =
   | 'pull'
   | 'push'
   | 'pushAndOpenPr'
+  | 'forcePushWithLease'
   | 'createPrInBrowser'
   | 'fetch'
   | 'fetchTracked'
@@ -264,7 +265,7 @@ export function buildRefMenu(snapshot: RepoSnapshot, state: ExplorerUiState, tar
     branch?.upstreamGone === true && `Upstream ${branch.upstream ?? ''} no longer exists on the remote.`,
     !state.integrations.remoteWebUrl && 'This repository has no supported remote web URL.',
   );
-  const defaultBranch = !trackedWebReason && branch
+  const defaultBranch = branch
     ? resolveDefaultBranch(snapshot, branch)
     : undefined;
   const createPrReason = trackedWebReason
@@ -307,6 +308,16 @@ export function buildRefMenu(snapshot: RepoSnapshot, state: ExplorerUiState, tar
       'pushAndOpenPr',
       'Push and Open PR in Browser',
       pushAndOpenPrReason,
+    ),
+    item(
+      'forcePushWithLease',
+      'Force Push (--force-with-lease)…',
+      firstReason(
+        busy,
+        branch?.upstreamGone === true && 'The upstream branch has been deleted on the remote.',
+        !branch?.upstream && 'No upstream branch is configured.',
+        defaultBranch && 'Force push is disabled on the default branch (' + defaultBranch + ').',
+      ),
     ),
     item('fetch', 'Fetch', firstReason(busy)),
     SEPARATOR,
@@ -367,7 +378,7 @@ export function buildRepoMenu(
     noBranch,
     !state.integrations.remoteWebUrl && 'This repository has no supported remote web URL.',
   );
-  const defaultBranch = !webReason && current
+  const defaultBranch = current
     ? resolveDefaultBranch(snapshot, current)
     : undefined;
   const createPrReason = webReason
@@ -387,6 +398,18 @@ export function buildRepoMenu(
     item('pull', 'Pull', pull),
     item('push', current?.upstream ? 'Push' : 'Publish Branch', push),
     item('pushAndOpenPr', 'Push and Open PR in Browser', pushAndOpenPrReason),
+    item(
+      'forcePushWithLease',
+      'Force Push (--force-with-lease)…',
+      firstReason(
+        busy,
+        noBranch,
+        snapshot.isDetachedHead && DETACHED_REASON,
+        current?.upstreamGone && 'The upstream branch has been deleted on the remote.',
+        !current?.upstream && 'No upstream branch is configured for the checked-out branch.',
+        defaultBranch && 'Force push is disabled on the default branch (' + defaultBranch + ').',
+      ),
+    ),
     item('createPrInBrowser', 'Create Pull Request in Browser', createPrReason),
     item(
       'openRepoInBrowser',

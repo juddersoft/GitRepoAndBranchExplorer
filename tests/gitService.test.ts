@@ -1313,11 +1313,18 @@ describe('GitService operations (fake runner)', () => {
     await service.pullCurrentBranch(ROOT);
     await service.pushCurrentBranch(ROOT, 'main', true);
     await service.pushCurrentBranch(ROOT, 'feature/new', false);
+    await service.pushCurrentBranch(ROOT, 'feature/lease', true, { forceWithLease: true });
+    await service.pushCurrentBranch(ROOT, 'feature/published-lease', false, { forceWithLease: true });
     expect(calls).toEqual([
       { args: ['fetch', '--all', '--prune'], timeoutMs: NETWORK_GIT_TIMEOUT_MS },
       { args: ['pull'], timeoutMs: NETWORK_GIT_TIMEOUT_MS },
       { args: ['push'], timeoutMs: NETWORK_GIT_TIMEOUT_MS },
       { args: ['push', '-u', '--', 'origin', 'refs/heads/feature/new:refs/heads/feature/new'], timeoutMs: NETWORK_GIT_TIMEOUT_MS },
+      { args: ['push', '--force-with-lease'], timeoutMs: NETWORK_GIT_TIMEOUT_MS },
+      {
+        args: ['push', '--force-with-lease', '-u', '--', 'origin', 'refs/heads/feature/published-lease:refs/heads/feature/published-lease'],
+        timeoutMs: NETWORK_GIT_TIMEOUT_MS,
+      },
     ]);
   });
 
@@ -1325,6 +1332,14 @@ describe('GitService operations (fake runner)', () => {
     const { calls, service } = recorder();
     await service.pushToRemoteBranch(ROOT, 'upstream', 'feature/local', 'feature/remote', true);
     await service.pushToRemoteBranch(ROOT, 'origin', 'topic', 'old-topic', false);
+    await service.pushToRemoteBranch(
+      ROOT,
+      'origin',
+      'feature/local',
+      'feature/remote',
+      false,
+      { forceWithLease: true },
+    );
     expect(calls).toEqual([
       {
         args: ['push', '-u', '--', 'upstream', 'refs/heads/feature/local:refs/heads/feature/remote'],
@@ -1332,6 +1347,16 @@ describe('GitService operations (fake runner)', () => {
       },
       {
         args: ['push', '--', 'origin', 'refs/heads/topic:refs/heads/old-topic'],
+        timeoutMs: NETWORK_GIT_TIMEOUT_MS,
+      },
+      {
+        args: [
+          'push',
+          '--force-with-lease',
+          '--',
+          'origin',
+          'refs/heads/feature/local:refs/heads/feature/remote',
+        ],
         timeoutMs: NETWORK_GIT_TIMEOUT_MS,
       },
     ]);
@@ -1850,7 +1875,42 @@ describe.skipIf(!isGitAvailable())('GitService against real repositories', () =>
   }
 
   const git = async (cwd: string, ...args: string[]): Promise<string> => {
-    if (args[0] !== 'init') {
+    const bareGitDir = fs.existsSync(path.join(cwd, 'HEAD')) &&
+      fs.existsSync(path.join(cwd, 'objects')) &&
+      fs.existsSync(path.join(cwd, 'refs'));
+    if (bareGitDir) {
+      await execGit(['--git-dir', cwd, 'config', 'user.name', 'Test User'], cwd);
+      await execGit(['--git-dir', cwd, 'config', 'user.email', 'test@example.com'], cwd);
+      await execGit(['--git-dir', cwd, 'config', 'commit.gpgsign', 'false'], cwd);
+      await execGit(['--git-dir', cwd, 'config', 'tag.gpgsign', 'false'], cwd);
+      return execGit(['--git-dir', cwd, ...args], cwd);
+    }
+    if (args[0] === 'clone') {
+      const output = await execGit(['-c', 'user.name=Test User', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], cwd);
+      const target = args.length >= 3 ? args[2] : undefined;
+      if (target) {
+        await execGit(['config', 'user.name', 'Test User'], target);
+        await execGit(['config', 'user.email', 'test@example.com'], target);
+        await execGit(['config', 'commit.gpgsign', 'false'], target);
+        await execGit(['config', 'tag.gpgsign', 'false'], target);
+      }
+      return output;
+    }
+    if (args[0] === 'init') {
+      const output = await execGit(['-c', 'user.name=Test User', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], cwd);
+      if (args.includes('--bare')) {
+        await execGit(['--git-dir', cwd, 'config', 'user.name', 'Test User'], cwd);
+        await execGit(['--git-dir', cwd, 'config', 'user.email', 'test@example.com'], cwd);
+        await execGit(['--git-dir', cwd, 'config', 'commit.gpgsign', 'false'], cwd);
+        await execGit(['--git-dir', cwd, 'config', 'tag.gpgsign', 'false'], cwd);
+      } else {
+        await execGit(['config', 'user.name', 'Test User'], cwd);
+        await execGit(['config', 'user.email', 'test@example.com'], cwd);
+        await execGit(['config', 'commit.gpgsign', 'false'], cwd);
+        await execGit(['config', 'tag.gpgsign', 'false'], cwd);
+      }
+      return output;
+    } else {
       await execGit(['config', 'user.name', 'Test User'], cwd);
       await execGit(['config', 'user.email', 'test@example.com'], cwd);
       await execGit(['config', 'commit.gpgsign', 'false'], cwd);
@@ -1863,6 +1923,75 @@ describe.skipIf(!isGitAvailable())('GitService against real repositories', () =>
     for (const dir of tempDirs) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('force-pushes an amended feature branch with a lease to a real bare remote', async () => {
+    const remote = makeTempDir();
+    await git(remote, 'init', '--bare', '-b', 'main');
+    const parent = makeTempDir();
+    const first = path.join(parent, 'first');
+
+    await git(parent, 'clone', remote, first);
+    await git(first, 'checkout', '-b', 'feature/my-branch');
+    fs.writeFileSync(path.join(first, 'feature.txt'), 'initial\n');
+    await git(first, 'add', 'feature.txt');
+    await git(first, 'commit', '-m', 'feature initial');
+    await git(first, 'push', '-u', 'origin', 'feature/my-branch');
+
+    fs.writeFileSync(path.join(first, 'feature.txt'), 'amended\n');
+    await git(first, 'add', 'feature.txt');
+    await git(first, 'commit', '--amend', '-m', 'feature amended');
+    const amended = (await git(first, 'rev-parse', 'HEAD')).trim();
+
+    await service.pushToRemoteBranch(
+      first,
+      'origin',
+      'feature/my-branch',
+      'feature/my-branch',
+      false,
+      { forceWithLease: true },
+    );
+
+    expect((await git(remote, 'rev-parse', 'refs/heads/feature/my-branch')).trim()).toBe(amended);
+  });
+
+  it('rejects force-with-lease when the remote feature branch diverged without a fetch', async () => {
+    const remote = makeTempDir();
+    await git(remote, 'init', '--bare', '-b', 'main');
+    const parent = makeTempDir();
+    const first = path.join(parent, 'first');
+    const second = path.join(parent, 'second');
+
+    await git(parent, 'clone', remote, first);
+    await git(parent, 'clone', remote, second);
+    await git(first, 'checkout', '-b', 'feature/my-branch');
+    fs.writeFileSync(path.join(first, 'feature.txt'), 'initial\n');
+    await git(first, 'add', 'feature.txt');
+    await git(first, 'commit', '-m', 'feature initial');
+    await git(first, 'push', '-u', 'origin', 'feature/my-branch');
+
+    await git(second, 'fetch', 'origin');
+    await git(second, 'checkout', '-b', 'feature/my-branch', 'origin/feature/my-branch');
+    fs.writeFileSync(path.join(second, 'second.txt'), 'diverged\n');
+    await git(second, 'add', 'second.txt');
+    await git(second, 'commit', '-m', 'remote advance');
+    await git(second, 'push', 'origin', 'feature/my-branch');
+    const remoteAdvanced = (await git(remote, 'rev-parse', 'refs/heads/feature/my-branch')).trim();
+
+    fs.writeFileSync(path.join(first, 'feature.txt'), 'amended locally\n');
+    await git(first, 'add', 'feature.txt');
+    await git(first, 'commit', '--amend', '-m', 'feature amended locally');
+
+    await expect(service.pushToRemoteBranch(
+      first,
+      'origin',
+      'feature/my-branch',
+      'feature/my-branch',
+      false,
+      { forceWithLease: true },
+    )).rejects.toThrow();
+
+    expect((await git(remote, 'rev-parse', 'refs/heads/feature/my-branch')).trim()).toBe(remoteAdvanced);
   });
 
   it('returns the unborn branch and no commits for an empty repository', async () => {
