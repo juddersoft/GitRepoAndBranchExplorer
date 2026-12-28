@@ -25,7 +25,7 @@ Git Repo & Branch Explorer delivers a **free private-repo commit graph** as a **
 - **Cherry-Pick into Worktree** for eligible commits, including backports, with dirty-worktree protection and Open in New Window actions.
 - Stash browsing and management, with repository and branch-aware stash creation plus selective tracked/untracked stashing.
 - **Stash File…** from the Explorer or editor context menu, including tracked, untracked (`-u`), and renamed files.
-- Tag creation, remote push, and local delete workflows for annotated and lightweight tags.
+- Tag creation, remote push, and local delete workflows for annotated and lightweight tags, plus Safe Force Push (`--force-with-lease`) on eligible non-default branches.
 - Structured **author:**, **hash:**, and debounced **file:** history filters.
 - File and line history, revision stepping, and Ctrl/Cmd+click OLDER/NEWER two-revision compare.
 - **Compare References** for branches and commits, with Swap, ahead/behind summary, and Changed Files / Commits tabs.
@@ -133,8 +133,8 @@ Extension Git actions run only in trusted workspaces, with `protocol.ext.allow=n
 - **Right-click** a branch, remote branch, tag or commit for a viewport-clamped, scrollable context menu (<kbd>Shift</kbd>+<kbd>F10</kbd> / the Menu key work too). Inapplicable actions are disabled and say why.
 
 ### Context menus and Git operations
-- Repository (right-click the repository row, or focus it and press <kbd>Shift</kbd>+<kbd>F10</kbd> / <kbd>Enter</kbd>): **Fetch**, Pull, Push/Publish, New Branch…, Refresh. Local-only repositories offer **Publish Repository / Add Remote…**. Fetch only contacts remotes that at least one local branch tracks (with prune); local branches without an upstream are skipped without failing, and a summary reports what was fetched and skipped.
-- Local branch: Check Out, Merge into current, Rebase current onto this, Pull, Push/Publish (including branches that are not checked out), Push and Open PR, Open Branch, Create Pull Request, Fetch, Create Branch from Here, Rename Branch, Untrack Remote Branch, Show Only This Branch, Delete Branch (with an irreversible-action warning and a force-delete prompt when Git says it is not fully merged).
+- Repository (right-click the repository row, or focus it and press <kbd>Shift</kbd>+<kbd>F10</kbd> / <kbd>Enter</kbd>): **Fetch**, Pull, Push/Publish, **Force Push (`--force-with-lease`)** for the active non-default branch, New Branch…, Refresh. Local-only repositories offer **Publish Repository / Add Remote…**. Fetch only contacts remotes that at least one local branch tracks (with prune); local branches without an upstream are skipped without failing, and a summary reports what was fetched and skipped.
+- Local branch: Check Out, Merge into current, Rebase current onto this, Pull, Push/Publish (including branches that are not checked out), **Force Push (`--force-with-lease`)** for non-default branches, Push and Open PR, Open Branch, Create Pull Request, Fetch, Create Branch from Here, Rename Branch, Untrack Remote Branch, Show Only This Branch, Delete Branch (with an irreversible-action warning and a force-delete prompt when Git says it is not fully merged).
 - Remote branch: Check Out as Local Tracking Branch, Merge, Rebase, Create Branch from Here, Open Branch, Create Pull Request.
 - Tag: Create Branch from Here, Merge, Rebase.
 - Commit: Copy Commit Hash, Create Branch from Here, Cherry-Pick, Revert, Open in Git Graph, Open Commit in Browser.
@@ -172,6 +172,7 @@ Extension Git actions run only in trusted workspaces, with `protocol.ext.allow=n
 ### Live Git actions
 - **Fetch** (all remotes, with prune), **Pull** and **Push** from the toolbar.
 - Pushing any local branch without an upstream (or with a deleted upstream) asks which remote to use and shows the exact hosted URL or local drive path before creating the remote branch. Renamed branches can publish the new name or continue pushing to the existing old upstream branch.
+- **Safe Force Push (`--force-with-lease`)** rewrites tracked non-default branch history only; it never uses raw `--force` or `-f`. It is blocked for the repository's default branch (`main`/`master`), detached `HEAD`, or missing/[gone] upstreams, and the silent confirmation shows the exact remote and branch destination before pushing.
 
 ![Resolve push when no remote branch exists](https://raw.githubusercontent.com/juddersoft/GitRepoAndBranchExplorer/main/media/screenshots/resolve_push_no_remote_branch.png)
 
